@@ -173,6 +173,18 @@ static CURSOR_NX: AtomicU32 = AtomicU32::new(0x3f00_0000);
 static CURSOR_NY: AtomicU32 = AtomicU32::new(0x3f00_0000);
 /// The mouse has moved on the open map: the map's cursor follows it.
 static CURSOR_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// The last mouse position seen on the map (client pixels, x in the low half),
+/// so a repeated move message at the same place does not take the cursor back
+/// from the pad.
+static LAST_MOVE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+/// A host pad pressed something: the map's cursor goes back to the title (its
+/// own centring and the stick) until the mouse moves, clicks or scrolls on the
+/// map again. Without this, a centring the pad asks for (a mission picked from
+/// the menu) lands where the mouse last was.
+pub(crate) fn pad_used() {
+    CURSOR_ACTIVE.store(false, Ordering::Relaxed);
+}
 static WHEEL_DELTA: AtomicI32 = AtomicI32::new(0);
 static DRAG_STEP: Mutex<Option<DragStep>> = Mutex::new(None);
 static UI: Mutex<Ui> = Mutex::new(Ui::new());
@@ -901,7 +913,10 @@ pub(crate) fn on_message(hwnd: HWND, message: u32, wparam: usize, lparam: isize)
             };
             CURSOR_NX.store(norm[0].to_bits(), Ordering::Relaxed);
             CURSOR_NY.store(norm[1].to_bits(), Ordering::Relaxed);
-            CURSOR_ACTIVE.store(true, Ordering::Relaxed);
+            let at = u64::from(x as u32) | u64::from(y as u32) << 32;
+            if LAST_MOVE.swap(at, Ordering::Relaxed) != at {
+                CURSOR_ACTIVE.store(true, Ordering::Relaxed);
+            }
             if let Some((dx, dy, prev_norm)) = ui.moved(x, y, norm)
                 && (dx != 0 || dy != 0)
             {
