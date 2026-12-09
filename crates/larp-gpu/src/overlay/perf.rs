@@ -147,7 +147,9 @@ pub(super) fn generation() -> (u32, &'static str, bool, bool) {
             crate::dlssfg::generated_each() + 1,
             g.name(),
             matches!(g, crate::dlssfg::Generator::Fsr | crate::dlssfg::Generator::Ditto),
-            false,
+            // AMD's swap chain (`LARP_FSR_FG_PROXY`) presents the generated frames itself, as
+            // Streamline does (SousaTrashBin/larp).
+            matches!(g, crate::dlssfg::Generator::Fsr) && crate::dlssfg::amd_presents_generated(),
         ),
         None => (0, "", false, false),
     }
