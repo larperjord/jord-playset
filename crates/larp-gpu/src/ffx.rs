@@ -59,6 +59,7 @@ pub const CREATE_FRAMEGENERATION_VERSION: u64 = 0x0002_000E;
 /// `FfxApiResourceState`: the state a resource named in a description is
 /// in, and is left in, around the call that records with it.
 pub const STATE_UNORDERED_ACCESS: u32 = 1 << 1;
+pub const STATE_COPY_SOURCE: u32 = 1 << 4;
 pub const STATE_COMPUTE_READ: u32 = 1 << 2;
 pub const STATE_PIXEL_COMPUTE_READ: u32 = (1 << 3) | (1 << 2);
 

@@ -6497,7 +6497,7 @@ impl State {
         if p.compute || p.mesh {
             return;
         }
-        crate::hudless::before_target_draw(list, target as This, p, triangle);
+        crate::hudless::before_target_draw(list, target as This, p, triangle, &self.scissors);
     }
 
     pub(crate) fn draw(

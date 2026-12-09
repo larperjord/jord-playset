@@ -14665,6 +14665,8 @@ pub(crate) fn present_flags() -> DXGI_PRESENT {
 
 struct Presenter {
     swap_chain: IDXGISwapChain3,
+    /// AMD's frame-generation swap chain (`LARP_FSR_FG_PROXY=1`), when it presents.
+    fsr_proxy: Option<crate::fsrfg::Proxy>,
     width: u32,
     height: u32,
     format: DXGI_FORMAT,
@@ -17272,7 +17274,7 @@ impl Host {
         // (#1325: the title's first window went at frame 3 and another took
         // its place). Presents to a dead window show nothing, so the visible
         // one stayed white: make the swap chain again for the current window.
-        if let Some(p) = presenter.as_ref()
+        if let Some(p) = presenter.as_mut()
             && !window_alive(p.hwnd)
         {
             tracing::warn!(
@@ -17282,7 +17284,10 @@ impl Host {
             );
             // As before a resize: nothing of ours still holds a back buffer.
             settle_now(WHY_SYNC);
-            crate::dlssfg::before_resize();
+            if let Some(proxy) = &mut p.fsr_proxy {
+                proxy.disable(&p.swap_chain);
+            }
+            crate::dlssfg::release_swap_chain();
             crate::slfg::resizing();
             // Not the window shown in any more: until a swap chain is made
             // for another, the helpers that read it find none.
@@ -17302,6 +17307,9 @@ impl Host {
         if (p.width, p.height, p.format) != (width, height, format) {
             // Presents sent ahead hold back buffers until they have run.
             settle_now(WHY_SYNC);
+            if let Some(proxy) = &mut p.fsr_proxy {
+                proxy.disable(&p.swap_chain);
+            }
             crate::dlssfg::before_resize();
             crate::slfg::resizing();
             // SAFETY: no back buffer is held; every submission was waited for.
@@ -17340,10 +17348,14 @@ impl Host {
         // its own and generates at our present; larp's own stays out.
         let streamline = crate::slfg::live();
         if !streamline
-            && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, [own.0, own.1], [width, height], format, read_now)
+            && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, [own.0, own.1], [width, height], format, read_now, p.fsr_proxy.as_mut())
         {
             p.meter.frame(p.hwnd);
             return Some(false);
+        }
+        // Presented by us: AMD's swap chain generates nothing for it.
+        if let Some(proxy) = &mut p.fsr_proxy {
+            proxy.disable(&p.swap_chain);
         }
         // SAFETY: our swap chain, list and a live source texture.
         unsafe {
@@ -17462,6 +17474,14 @@ impl Host {
                 let called = std::time::Instant::now();
                 if streamline {
                     crate::slfg::before_present(crate::reflex::presenting(), [width, height]);
+                } else if p.fsr_proxy.is_none() {
+                    // (Anti-Lag 2's frame-generation signals, `LARP_ANTILAG2_FG`:
+                    // the title's own picture, as SousaTrashBin/larp marks it.)
+                    #[cfg(windows)]
+                    {
+                        crate::antilag::end_of_frame();
+                        crate::antilag::frame_type(false);
+                    }
                 }
                 presented(p.swap_chain.Present(0, present_flags()));
                 if streamline {
@@ -17570,21 +17590,50 @@ impl Host {
             let proxied = crate::slfg::swap_chain_factory(&factory).map(|(proxy, queue)| {
                 proxy.CreateSwapChainForHwnd(&queue, hwnd, &desc, None, None).and_then(|s| s.cast::<IDXGISwapChain3>())
             });
-            let swap_chain = match proxied {
-                Some(Ok(swap_chain)) => {
-                    crate::slfg::swap_chain_made(true, None);
-                    swap_chain
+            // AMD's frame-generation swap chain (`LARP_FSR_FG_PROXY=1`, from
+            // SousaTrashBin/larp): FSR frame generation is presented and paced
+            // by AMD's own swap chain. Only when Streamline's is not in use.
+            let amd_proxy = if self.is_amd() && crate::fsrfg::proxy_requested() && proxied.as_ref().is_none_or(Result::is_err) {
+                let queue = &self.queues[crate::queues::GRAPHICS];
+                match factory
+                    .cast::<IDXGIFactory>()
+                    .map_err(|e| e.to_string())
+                    .and_then(|factory| crate::fsrfg::Proxy::make(&factory, queue, hwnd, &desc))
+                {
+                    Ok(made) => Some(made),
+                    Err(error) => {
+                        tracing::warn!(%error, "FSR frame generation: AMD swap chain unavailable; using LARP presentation");
+                        None
+                    }
                 }
-                Some(Err(e)) => {
+            } else {
+                None
+            };
+            let (swap_chain, fsr_proxy) = match (amd_proxy, proxied) {
+                (Some((chain, proxy)), _) => (chain, Some(proxy)),
+                (None, Some(Ok(swap_chain))) => {
+                    crate::slfg::swap_chain_made(true, None);
+                    (swap_chain, None)
+                }
+                (None, Some(Err(e))) => {
                     crate::slfg::swap_chain_made(false, Some(&e));
+                    (
+                        factory
+                            .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
+                            .cast::<IDXGISwapChain3>()?,
+                        None,
+                    )
+                }
+                (None, None) => (
                     factory
                         .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
-                        .cast::<IDXGISwapChain3>()?
-                }
-                None => factory
-                    .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
-                    .cast::<IDXGISwapChain3>()?,
+                        .cast::<IDXGISwapChain3>()?,
+                    None,
+                ),
             };
+            if fsr_proxy.is_some() {
+                tracing::info!("FSR frame generation: AMD's frame-generation swap chain presents (LARP_FSR_FG_PROXY)");
+            }
             crate::hdr::apply_swap_chain(&swap_chain, format);
             // DXGI's own Alt+Enter puts the swap chain into its full-screen
             // state, where a flip-model swap chain presents nothing until
@@ -17634,6 +17683,7 @@ impl Host {
             self.log_video_memory("right after the swap chain is made");
             Ok(Presenter {
                 swap_chain,
+                fsr_proxy,
                 width,
                 height,
                 format,
