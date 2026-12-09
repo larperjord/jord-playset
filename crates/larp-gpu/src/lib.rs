@@ -58,6 +58,7 @@ pub mod mfg;
 pub mod slfg;
 pub mod ffx;
 pub mod fsr;
+pub mod fsrrr;
 mod fgcar;
 mod fsrfg;
 mod xefg;

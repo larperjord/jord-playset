@@ -298,6 +298,7 @@ pub(crate) fn on() -> bool {
 /// first thing it makes again: what is asked is taken from here on.
 pub fn resetting() {
     crate::slotfree::frame_reset();
+    crate::fsrrr::reset_vectors();
     let asked = asked_for();
     let was = TAKEN.swap(asked, Relaxed);
     if was != asked {
@@ -1367,10 +1368,12 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
             }
             let i = index.rem_euclid(count) + 1;
             // SAFETY: the title's out pointers.
+            let jitter = [halton(i, 2) - 0.5, halton(i, 3) - 0.5];
             unsafe {
-                x.write(halton(i, 2) - 0.5);
-                y.write(halton(i, 3) - 0.5);
+                x.write(jitter[0]);
+                y.write(jitter[1]);
             }
+            crate::fsrrr::note_jitter(jitter);
             FFX_OK
         }
         QUERY_GPU_MEMORY => {

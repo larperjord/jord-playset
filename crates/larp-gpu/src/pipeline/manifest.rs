@@ -66,7 +66,9 @@ const RUNTIME_ONLY: [&str; 15] = [
     "LARP_WARM_MANIFEST",
 ];
 /// Nor do those with these prefixes.
-const RUNTIME_ONLY_PREFIXES: [&str; 2] = ["LARP_PRELOAD_", "LARP_LOG_"];
+// LARP_FSR_RR*: the reflection denoiser runs after the title's passes and changes no pipeline.
+// LARP_FSR_FG*: AMD's frame generation (its version, presenter) runs in AMD's DLLs.
+const RUNTIME_ONLY_PREFIXES: [&str; 4] = ["LARP_PRELOAD_", "LARP_LOG_", "LARP_FSR_RR", "LARP_FSR_FG"];
 
 /// `LARP_WARM_MANIFEST`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

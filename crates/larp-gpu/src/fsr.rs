@@ -369,7 +369,17 @@ pub(crate) fn query(ctx: &Context, desc: *mut u8) -> Option<u32> {
     copy[1] = 0;
     let mut context = runtime.context.lock().unwrap_or_else(|e| e.into_inner());
     // SAFETY: the runtime's context and a description of the type it names.
-    Some(unsafe { (api.query)(&mut *context, copy.as_mut_ptr().cast()) })
+    let result = unsafe { (api.query)(&mut *context, copy.as_mut_ptr().cast()) };
+    // `ffxQueryDescUpscaleGetJitterOffset`: header, index and phase count (one word), then the
+    // title's two output pointers (as `crate::dlss::query` reads them). The title asks at the
+    // start of its frame, before its reflections: the frame's jitter for the reflection
+    // denoiser (`crate::fsrrr`).
+    if kind == ffx::QUERY_UPSCALE_JITTER_OFFSET && result == ffx::OK && copy[3] != 0 && copy[4] != 0 {
+        // SAFETY: the title's two floats, just written by the runtime.
+        let jitter = unsafe { [(copy[3] as *const f32).read_unaligned(), (copy[4] as *const f32).read_unaligned()] };
+        crate::fsrrr::note_jitter(jitter);
+    }
+    Some(result)
 }
 
 /// `FfxApiResourceState` bits as the legacy D3D12 states the runtime's
@@ -499,6 +509,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
             return;
         }
         EVALUATED.fetch_add(1, Relaxed);
+        crate::fsrrr::note_vectors(title.vectors_scale, title.render, named[2] as usize);
         code = ffx::OK;
         // The frame's depth, motion vectors and camera, for the frame
         // generated at its present.
