@@ -2299,6 +2299,28 @@ fn os_unclip() {
     }
 }
 
+/// `WM_NULL`'s `wparam` posted when the map closes with the mouse let go
+/// ([`os_post_map_closed`]): the window's thread takes the mouse back at once.
+const MAP_CLOSED_WAKE: usize = 0x4c4d_4150;
+
+#[cfg(windows)]
+fn os_post_map_closed(hwnd: usize) {
+    if hwnd == 0 {
+        return;
+    }
+    #[cfg(test)]
+    if with_mock_os(|_| ()).is_some() {
+        return;
+    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_NULL};
+    unsafe {
+        let _ = PostMessageW(hwnd as windows_sys::Win32::Foundation::HWND, WM_NULL, MAP_CLOSED_WAKE, 0);
+    }
+}
+
+#[cfg(not(windows))]
+fn os_post_map_closed(_hwnd: usize) {}
+
 #[cfg(windows)]
 fn os_post_cursor_sync(hwnd: usize) {
     if hwnd == 0 {
@@ -2654,7 +2676,8 @@ pub fn handle_window_message(
         }
     } else if (MAP_RELEASED.load(Ordering::Relaxed)
         || MENU_CAPTURE.load(Ordering::Relaxed) == MENU_CAP_OPEN)
-        && matches!(message, wm::WM_MOUSEMOVE | wm::WM_INPUT)
+        && (matches!(message, wm::WM_MOUSEMOVE | wm::WM_INPUT)
+            || (message == wm::WM_NULL && wparam == MAP_CLOSED_WAKE && MAP_RELEASED.load(Ordering::Relaxed)))
         && !menu_open
         && owns_window_focus(capture_hwnd(), raw_input_hwnd(), target)
         && set_capture(hwnd, true)
@@ -3271,8 +3294,13 @@ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
     let direct_active = crate::mousehook::active();
     let captured = CAPTURED.load(Ordering::Relaxed);
     let map_open = crate::mapmouse::is_map_active();
-    MAP_OPEN_HINT.store(map_open, Ordering::Relaxed);
+    let map_was_open = MAP_OPEN_HINT.swap(map_open, Ordering::Relaxed);
     LAST_MAP_POLL_US.store(super::now(), Ordering::Release);
+    // The map just closed with the mouse let go: wake the window's thread so it takes the
+    // mouse back now, not at the next mouse move (the cursor stayed on screen till then).
+    if map_was_open && !map_open && MAP_RELEASED.load(Ordering::Relaxed) {
+        os_post_map_closed(raw_input_hwnd());
+    }
     let wheel_open = crate::mousehook::refresh_radial_wheel_cache();
 
     let mb = if captured {
