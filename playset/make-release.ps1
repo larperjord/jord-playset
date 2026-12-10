@@ -1,14 +1,31 @@
 # Builds Jord's Playset's release zip: the files that go over a LarpCity AMD FULL install's Larp\ folder.
 #
-#   powershell -NoProfile -ExecutionPolicy Bypass -File playset\make-release.ps1 -Version 1.0.0 -Base v1.3.1-amd-rc.3 [-Denoiser <path to amd_fidelityfx_denoiser_dx12.dll>]
+#   powershell -NoProfile -ExecutionPolicy Bypass -File playset\make-release.ps1 -Version 1.0.1 -Base v1.3.1-amd-rc.3 -Full <LarpCity's FULL zip of that base> [-Denoiser <path to amd_fidelityfx_denoiser_dx12.dll>]
+#
+# With -Full it also makes the complete package: LarpCity's FULL zip with the playset laid over it.
+# Zips are written with forward slashes (Compress-Archive in Windows PowerShell writes backslashes).
 #
 # The build maps this machine's folders out of the program (--remap-path-prefix), so larp.exe names no local path.
 param(
     [Parameter(Mandatory)] [string]$Version,
     [Parameter(Mandatory)] [string]$Base,
-    [string]$Denoiser = ''
+    [string]$Denoiser = '',
+    [string]$Full = ''
 )
 $ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+function New-Zip([string]$From, [string]$Zip) {
+    # Zips the folder $From itself (its name becomes the top folder), entries with forward slashes.
+    Remove-Item -Force $Zip -ErrorAction SilentlyContinue
+    $root = Split-Path -Parent (Resolve-Path $From).Path
+    $archive = [IO.Compression.ZipFile]::Open($Zip, 'Create')
+    try {
+        foreach ($f in Get-ChildItem -LiteralPath $From -Recurse -File) {
+            $name = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
+            [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $f.FullName, $name, 'Optimal')
+        }
+    } finally { $archive.Dispose() }
+}
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
 
@@ -58,9 +75,21 @@ $exeHash = (Get-FileHash (Join-Path $bin 'larp.exe') -Algorithm SHA256).Hash
 Copy-Item (Join-Path $repo 'LICENSE') (Join-Path $larp 'PLAYSET-LICENSE.txt')
 
 $zip = Join-Path $out "jords-playset-v$Version-windows-amd.zip"
-Remove-Item -Force $zip -ErrorAction SilentlyContinue
-Compress-Archive -Path $larp -DestinationPath $zip
-$zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash
-@("$zipHash  $(Split-Path -Leaf $zip)", "$exeHash  larp.exe (inside the zip)") | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
+New-Zip $larp $zip
+$sums = @("$((Get-FileHash $zip -Algorithm SHA256).Hash)  $(Split-Path -Leaf $zip)")
+if ($Full) {
+    $full = Join-Path $out 'full'
+    Remove-Item -Recurse -Force $full -ErrorAction SilentlyContinue
+    Expand-Archive -LiteralPath $Full -DestinationPath $full
+    if (-not (Test-Path (Join-Path $full 'Larp\configure.cmd'))) { throw "$Full has no Larp\configure.cmd: not a LarpCity FULL zip" }
+    Copy-Item (Join-Path $larp '*') (Join-Path $full 'Larp') -Recurse -Force
+    (Get-Content -Raw (Join-Path $PSScriptRoot 'PLAYSET-README.txt')).Replace('{VERSION}', $Version).Replace('{BASE}', $Base) |
+        Set-Content -Encoding ascii -NoNewline (Join-Path $full 'Larp\PLAYSET-README.txt')
+    $fullZip = Join-Path $out "jords-playset-v$Version-windows-amd-FULL.zip"
+    New-Zip (Join-Path $full 'Larp') $fullZip
+    $sums = @("$((Get-FileHash $fullZip -Algorithm SHA256).Hash)  $(Split-Path -Leaf $fullZip)") + $sums
+    Write-Host "full zip: $fullZip"
+}
+($sums + "$exeHash  larp.exe (inside the zips)") | Set-Content -Encoding ascii (Join-Path $out 'SHA256SUMS.txt')
 Write-Host "zip: $zip"
 Get-Content (Join-Path $out 'SHA256SUMS.txt')

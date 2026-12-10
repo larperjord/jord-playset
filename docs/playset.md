@@ -81,7 +81,7 @@ Your saves, `data\`, `cache\`, `options.ini`, `user.env` and `user.ps1` are neve
 overwrites them.
 
 **Check a download:** the release notes list the SHA-256 of the zip and of `larp.exe`. In PowerShell:
-`Get-FileHash .\jords-playset-v1.0.0-windows-amd.zip -Algorithm SHA256`.
+`Get-FileHash .\jords-playset-v1.0.1-windows-amd-FULL.zip -Algorithm SHA256`.
 
 ---
 
