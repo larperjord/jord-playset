@@ -6452,8 +6452,8 @@ impl State {
     }
 
     /// What a draw's shaders read, one line per used resource (diagnostics
-    /// builds).
-    #[cfg(feature = "diagnostics")]
+    /// builds, and once for each pipeline that draws into a presented texture,
+    /// `crate::hudless`).
     fn reads(&self, compute: bool) -> Vec<String> {
         let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
             return vec!["no host pipeline".into()];
@@ -6498,7 +6498,7 @@ impl State {
         if p.compute || p.mesh {
             return;
         }
-        crate::hudless::before_target_draw(list, target as This, p, triangle, &self.scissors);
+        crate::hudless::before_target_draw(list, target as This, p, triangle, &self.scissors, &|| self.reads(false));
     }
 
     pub(crate) fn draw(
@@ -7677,8 +7677,7 @@ fn readable(
     steady
 }
 
-/// A view in a few words (diagnostics builds).
-#[cfg(feature = "diagnostics")]
+/// A view in a few words (diagnostics builds, and `Draw::reads`).
 fn describe(view: Option<&View>) -> String {
     let texture = |r: This| {
         crate::resource::host_made(r).map(|t| {

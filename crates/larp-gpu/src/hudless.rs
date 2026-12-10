@@ -175,6 +175,7 @@ pub(crate) fn before_target_draw(
     pipeline: &HostPipeline,
     triangle: bool,
     scissors: &[RECT],
+    reads: &dyn Fn() -> Vec<String>,
 ) {
     let Some(texture) = crate::resource::host_resource(target) else {
         return;
@@ -243,6 +244,7 @@ pub(crate) fn before_target_draw(
                     triangle,
                     hashes = ?hashes,
                     after_the_copy_in_its_list = list.hudless() != 0,
+                    reads = ?reads(),
                     "frame generation: this pipeline draws into the texture the title presents (the scene's \
                      composite does; an interface drawn here before the interface composite would be in the \
                      colour without the interface)"
