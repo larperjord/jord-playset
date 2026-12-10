@@ -48,9 +48,11 @@ const RECORD: usize = 32;
 
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging and this switch itself.
-const RUNTIME_ONLY: [&str; 16] = [
+const RUNTIME_ONLY: [&str; 17] = [
     // Sampler descriptors only: the title's root signatures hold no static samplers.
     "LARP_MIP_BIAS",
+    // Static samplers it raises put a tag in their blobs' names (`samplers::places`).
+    "LARP_ANISOTROPY",
     "LARP_PRELOAD",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_KEEP_DRAWN_PIPELINES",
