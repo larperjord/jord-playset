@@ -1,9 +1,17 @@
 # Jord's Playset
 
+**Current base: [LarpCity v1.3.1-amd-rc.3](https://github.com/larpcity/larp/releases/tag/v1.3.1-amd-rc.3)** (AMD line,
+`release/amd-v1.3.1`, commit `d61fde2`). Each release names its base in its title, its notes and
+`PLAYSET-BUILD.txt`; [CHANGELOG.md](CHANGELOG.md) lists the base of every release.
+
+> For anyone on AMD who's interested. I've been playing story mode and improving on this myself for the past
+> week. It's a bunch of works plus some of my own work mashed together into a build that I enjoy playing on,
+> with the most stability, graphical fidelity and performance that fits my playstyle.
+> — Jord
+
 My personal build of [LarpCity (`larp`)](https://github.com/larpcity/larp), the compatibility layer that runs
-an Xbox Series title natively on Windows from files you supply. It's the build I play myself: LarpCity's
-official **AMD** line, plus the best improvements from other forks and my own fixes, for the best
-playthrough I can get on a Radeon card. It stays on the newest LarpCity release, and I take in new
+an Xbox Series title natively on Windows from files you supply: LarpCity's official **AMD** line, the best
+improvements from other forks and my own fixes. It stays on the newest LarpCity release, and I take in new
 performance and visual improvements as they turn up.
 
 **This repository contains no game files, code or assets.** You need your own copy of the game. This project
@@ -20,7 +28,7 @@ changing defaults, troubleshooting and known issues. What changed in each releas
 
 ## What's in it
 
-Based on **LarpCity v1.3.1-amd-rc.3** (`release/amd-v1.3.1`).
+Based on **LarpCity v1.3.1-amd-rc.3** (`release/amd-v1.3.1`, commit `d61fde2`).
 
 | | What it does | From | Switch (default in the playset) |
 |---|---|---|---|
