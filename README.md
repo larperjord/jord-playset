@@ -15,14 +15,14 @@ improvements from other forks and my own fixes. It stays on the newest LarpCity 
 performance and visual improvements as they turn up.
 
 **How it runs for me:** around **35 fps average** with **0.1% lows around 24-28 fps**, steady over several
-hour-long story sessions, at 2560x1440 with FSR Ultra quality and the other starting settings, on a Radeon
-RX 7000-series card.
+hour-long story sessions, at 2560x1440 with FSR Ultra quality and the other starting settings, on my test system (RX 9070 XT,
+Ryzen 7 7800X3D, below).
 
 **This repository contains no game files, code or assets.** You need your own copy of the game. This project
 is not affiliated with or endorsed by the game's developer or publisher, and it's not an official LarpCity
 build. For LarpCity's own builds, go to [larpcity/larp](https://github.com/larpcity/larp/releases).
 
-> Made for **AMD Radeon** on Windows (tested on a Radeon RX 7000-series card). It may run on other cards, but the defaults
+> Made for **AMD Radeon** on Windows (tested on an RX 9070 XT, see [Test system](#test-system)). It may run on other cards, but the defaults
 > are chosen for AMD.
 
 **Full guide: [docs/playset.md](docs/playset.md)** covers install, update, every feature, the starting settings,
@@ -57,6 +57,27 @@ reasons: [docs/playset.md section 6](docs/playset.md#6-starting-f10-settings).
 
 The playset's default switches are in [`playset/playset.env`](playset/playset.env). Every LarpCity switch still works:
 see [docs/environment-variables.md](docs/environment-variables.md).
+
+---
+
+## Test system
+
+Every playset release is played on this PC before it goes out. It's also what the starting settings and the
+performance numbers are for.
+
+| | |
+|---|---|
+| Graphics card | AMD Radeon RX 9070 XT, 16 GB (RDNA 4: FSR 4 upscaling and frame generation) |
+| Processor | AMD Ryzen 7 7800X3D (8 cores) |
+| Memory | 32 GB |
+| Windows | Windows 11 Pro 23H2 (build 22631) |
+| AMD driver | 32.0.32029.2010 |
+| Display | 2560x1440 |
+
+**Recommended:** an RDNA 4 card (RX 9060 XT / 9070 / 9070 XT) for FSR 4. RX 6000 and 7000 cards work with FSR 3.1
+(the playset falls back automatically). Cards with 8 GB should use `series-s.cmd` and lower settings: see
+[docs/playset.md](docs/playset.md#6-starting-f10-settings). The game is CPU-bound on most PCs: a fast 8-core CPU
+matters more than the card.
 
 ---
 

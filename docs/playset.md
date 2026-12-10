@@ -31,9 +31,9 @@ way I play it without anyone having to look up switches.
 
 **Performance on my PC:** around 35 fps average, with 0.1% lows around 24-28 fps, over several hour-long
 story sessions. That's at 2560x1440 with FSR Ultra quality and the other [starting settings](#6-starting-f10-settings),
-on a Radeon RX 7000-series card. Your numbers depend on your card, CPU and settings.
+on an RX 9070 XT with a Ryzen 7 7800X3D and 32 GB (the [test system](../README.md#test-system)). Your numbers depend on your card, CPU and settings.
 
-It's made and tested on **AMD Radeon** (RX 7000 series, Windows 11). The playset's own code also runs on other
+It's made and tested on **AMD Radeon** (RX 9070 XT, Ryzen 7 7800X3D, 32 GB, Windows 11; the full [test system](../README.md#test-system)). The playset's own code also runs on other
 cards, but its defaults (AMD's frame-generation swap chain, the AMD crash workarounds) are for AMD.
 
 ---
