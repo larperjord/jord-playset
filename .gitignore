@@ -1,3 +1,7 @@
 /target
 **/*.rs.bk
 
+
+# Jord's Playset release builds
+/target-release/
+/dist/
