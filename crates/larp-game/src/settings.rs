@@ -79,6 +79,9 @@ pub enum Target {
     /// The gameplay camera's horizontal field of view at 16:9 in one view,
     /// degrees (`larp_hle::fov`).
     Fov(FovView),
+    /// How much more of the map the minimap shows in one view, a factor on
+    /// its width (`larp_hle::minimap`).
+    MinimapZoom(MinimapView),
     /// Display language for the layer's menu, overlay and advisor
     /// (`larp_core::i18n`): index into `LANGUAGE_TAGS`, or `None` for auto.
     Language,
@@ -114,6 +117,7 @@ impl Target {
             Target::FirstPerson => Some("off"),
             Target::Vignette | Target::FilmGrain | Target::LensFlares => Some("on"),
             Target::Fov(_) => Some("the title's own"),
+            Target::MinimapZoom(_) => Some("the title's own"),
         }
     }
 
@@ -142,6 +146,7 @@ impl Target {
             | Target::FilmGrain
             | Target::LensFlares
             | Target::Fov(_)
+            | Target::MinimapZoom(_)
             | Target::Language => false,
         }
     }
@@ -154,6 +159,15 @@ pub enum FovView {
     ThirdVehicle,
     FirstOnFoot,
     FirstVehicle,
+}
+
+/// The minimap's two states, each with a zoom of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MinimapView {
+    /// The minimap as it shows in play.
+    Normal,
+    /// The minimap the title zooms out for a while (D-pad Down).
+    Expanded,
 }
 
 /// A size as one number, a [`Choice`]'s value for [`Target::OutputSize`]:
@@ -250,6 +264,20 @@ const FOV: &[Choice] = &[
     c("110", 110.0),
     c("115", 115.0),
     c("120", 120.0),
+];
+
+/// How much more of the map shows, a factor on the minimap's width:
+/// below 1 closer, above 1 further out.
+const MINIMAP_ZOOM: &[Choice] = &[
+    c("0.75x", 0.75),
+    c("0.9x", 0.9),
+    c("1.1x", 1.1),
+    c("1.25x", 1.25),
+    c("1.5x", 1.5),
+    c("1.75x", 1.75),
+    c("2x", 2.0),
+    c("2.5x", 2.5),
+    c("3x", 3.0),
 ];
 
 const fn fov(key: &'static str, label: &'static str, about: &'static str, view: FovView) -> Setting {
@@ -586,6 +614,26 @@ pub const SETTINGS: &[Setting] = &[
     fov("fov_third_vehicle", "FOV: third person, vehicle", "Width of the view behind a vehicle you are in, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::ThirdVehicle),
     fov("fov_first_on_foot", "FOV: first person, on foot", "Width of the first-person view on foot, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::FirstOnFoot),
     fov("fov_first_vehicle", "FOV: first person, vehicle", "Width of the first-person view in a vehicle, in horizontal degrees at 16:9. Default is the title's own. Game build 1.0.2.1 only. The number is exact for the title's normal view; where its camera is wider or tighter, so is yours.", FovView::FirstVehicle),
+    Setting {
+        key: "minimap_zoom",
+        page: Page::Picture,
+        label: "Minimap zoom",
+        about: "How much of the map the minimap shows in play: 1.5x shows half as much again across (further out), 0.75x closer. Default is the title's own. Game build 1.0.2.1 only. The title still limits how far out it goes.",
+        target: Target::MinimapZoom(MinimapView::Normal),
+        choices: MINIMAP_ZOOM,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "minimap_zoom_expanded",
+        page: Page::Picture,
+        label: "Minimap zoom, expanded",
+        about: "How much of the map the minimap shows while the title has zoomed it out (D-pad Down, the Down arrow key), on top of the title's own zoom-out. Default is the title's own. Game build 1.0.2.1 only.",
+        target: Target::MinimapZoom(MinimapView::Expanded),
+        choices: MINIMAP_ZOOM,
+        when: When::Now,
+        env: None,
+    },
     Setting {
         key: "vignette",
         page: Page::Picture,
