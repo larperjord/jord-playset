@@ -5,8 +5,9 @@ What changed in each Jord's Playset release. LarpCity's own changes are in its
 
 ## v1.0.0 (2026-12-10), on LarpCity v1.3.1-amd-rc.3
 
-Shader cache: **FULL** the first time you switch from plain LarpCity (the tree outline fix and the 16x
-filtering change translated shaders). After that, a playset update says what it does to the cache.
+Shader cache: expect the shaders to compile again on the first start after switching from plain LarpCity
+(10-30 minutes; the playset's shader translation differs, for the tree outline fix). After that, each playset
+release says what it does to the cache.
 
 First release.
 
