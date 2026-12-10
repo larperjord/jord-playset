@@ -14,9 +14,18 @@ an Xbox Series title natively on Windows from files you supply: LarpCity's offic
 improvements from other forks and my own fixes. It stays on the newest LarpCity release, and I take in new
 performance and visual improvements as they turn up.
 
-**How it runs for me:** around **35 fps average** with **0.1% lows around 24-28 fps**, steady over several
-hour-long story sessions, at 2560x1440 with FSR Ultra quality and the other starting settings, on my test system (RX 9070 XT,
-Ryzen 7 7800X3D, below).
+## What this is
+
+**My personal playset, focused on gameplay, not on the highest possible frame rate.** I play story mode with
+FSR **Ultra quality** upscaling and **2x frame generation** on AMD's own frame-generation swap chain, the newer,
+smoother frame generation. The picture stays close to native, frame pacing is even, and it plays very smooth and
+looks incredible. If you're after the most fps at any cost, lower the upscaler mode or use another build. This one
+is tuned for how the game feels and looks while you play.
+
+**My PC (every release is played on it):** AMD Radeon **RX 9070 XT** 16 GB · AMD **Ryzen 7 7800X3D** · **32 GB**
+RAM · Windows 11 · 2560x1440. On it: around **35 fps average** with **0.1% lows around 24-28 fps**, steady over
+several hour-long story sessions, with these settings. The starting settings and every number here are
+for this PC. On other hardware, see [Test system](#test-system) and the [guide](docs/playset.md).
 
 **This repository contains no game files, code or assets.** You need your own copy of the game. This project
 is not affiliated with or endorsed by the game's developer or publisher, and it's not an official LarpCity

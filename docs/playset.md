@@ -18,7 +18,11 @@ and what to check when something goes wrong. The short version is in the [README
 
 ## 1. What the playset is
 
-The build I play myself, published as it is. It's three things on top of each other:
+The build I play myself, published as it is. **It's focused on gameplay, not on the highest frame rate:** FSR
+Ultra quality upscaling and 2x frame generation on AMD's own, smoother frame-generation swap chain. The picture
+stays close to native and the pacing is even. It plays very smooth and looks great, which matters more to me than a
+higher number on the counter. For the most fps at any cost, lower the upscaler mode (Quality or Balanced) in F10.
+ It's three things on top of each other:
 
 1. **LarpCity's AMD line.** The base is LarpCity's newest AMD release (see [CHANGELOG](../CHANGELOG.md) for
    which one). Everything in LarpCity works as its own docs say.
