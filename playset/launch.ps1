@@ -57,6 +57,17 @@ if ($opt['fsr_fg_version'] -ne 'default') { $env:LARP_FSR_FG_VERSION = $opt['fsr
 
 $logs = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null
+# Jord's Playset: its starting settings, on a new install only (an existing settings.ini is never touched).
+$titleData = Join-Path $env:LARP_DATA_DIR '7952987A'
+foreach ($seed in @(@('playset-settings.ini', 'settings.ini'), @('playset-menu_style.ini', 'menu_style.ini'))) {
+    $from = Join-Path $bin $seed[0]
+    $to = Join-Path $titleData $seed[1]
+    if ((Test-Path -LiteralPath $from) -and -not (Test-Path -LiteralPath $to)) {
+        New-Item -ItemType Directory -Force $titleData | Out-Null
+        Copy-Item -LiteralPath $from -Destination $to
+        Write-Host "playset starting settings: $to"
+    }
+}
 $log = Join-Path $logs 'play.log'
 Set-Location $here
 

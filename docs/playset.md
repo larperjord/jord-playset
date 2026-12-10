@@ -1,0 +1,303 @@
+# Jord's Playset: the full guide
+
+Everything the playset adds to LarpCity, how to install and update it, how to change or switch off each part,
+and what to check when something goes wrong. The short version is in the [README](../README.md).
+
+- [1. What the playset is](#1-what-the-playset-is)
+- [2. Install](#2-install)
+- [3. Update](#3-update)
+- [4. What's in it, in detail](#4-whats-in-it-in-detail)
+- [5. Changing the defaults](#5-changing-the-defaults)
+- [6. Starting F10 settings](#6-starting-f10-settings)
+- [7. Troubleshooting](#7-troubleshooting)
+- [8. Known issues](#8-known-issues)
+- [9. Reporting a problem](#9-reporting-a-problem)
+- [10. What the playset never contains](#10-what-the-playset-never-contains)
+
+---
+
+## 1. What the playset is
+
+The build I play myself, published as it is. It's three things on top of each other:
+
+1. **LarpCity's AMD line.** The base is LarpCity's newest AMD release (see [CHANGELOG](../CHANGELOG.md) for
+   which one). Everything in LarpCity works as its own docs say.
+2. **The best of other forks.** Fixes and features from other LarpCity/larp forks, read and tested before
+   they go in, with their authors credited.
+3. **My own fixes.** HUD-less frame generation, minimap zoom, map cursor and overlay fixes.
+
+On top of that, the playset turns on a set of switches by default (`bin\playset.env`), so the build plays the
+way I play it without anyone having to look up switches.
+
+It's made and tested on **AMD Radeon** (RX 7000 series, Windows 11). The playset's own code also runs on other
+cards, but its defaults (AMD's frame-generation swap chain, the AMD crash workarounds) are for AMD.
+
+---
+
+## 2. Install
+
+You need your own copy of the game, unpacked, as LarpCity's
+[quick start](setup-and-quickstart.md) describes.
+
+1. **LarpCity first.** Download LarpCity's **`...-windows-amd-FULL.zip`** for the version named in the
+   playset release's notes ([larpcity/larp releases](https://github.com/larpcity/larp/releases)). Unpack it,
+   run `configure.cmd` and pick your game folder. If you already have that LarpCity version set up, use that
+   folder.
+2. **Then the playset.** Download **`jords-playset-v<version>-windows-amd.zip`** from the playset's
+   [Releases](https://github.com/larperjord/jord-playset/releases). Extract it **over** the `Larp\` folder (the
+   zip holds a `Larp\` folder too) and let it replace the files.
+3. **Start** with `series-x.cmd` (16 GB cards) or `series-s.cmd` (8-12 GB cards), as with LarpCity. The
+   console window shows `playset defaults: ...\bin\playset.env` and the playset's build line.
+4. **First start:** the shaders compile again, once, behind the counter at the top of the window. Your input
+   is held until it reaches 100%. With a new driver or a new `larp.exe` this happens again.
+
+What the zip puts in `Larp\`:
+
+| File | What it is |
+|---|---|
+| `bin\larp.exe` | The playset's build of larp. |
+| `bin\launch.ps1` | LarpCity's launcher plus one step: it reads `bin\playset.env` before your `user.env`. |
+| `bin\playset.env` | The playset's default switches ([section 4](#4-whats-in-it-in-detail)). |
+| `bin\playset-settings.ini`, `bin\playset-menu_style.ini` | The playset's starting F10 settings, copied into `data\7952987A\` on a new install only ([section 6](#6-starting-f10-settings)). |
+| `bin\shader-replace\` | The replacement shaders built with this `larp.exe`. |
+| `bin\fsr\amd_fidelityfx_denoiser_dx12.dll` | AMD's denoiser (FidelityFX SDK 2.4.0, AMD-signed), only used by `LARP_FSR_RR=1`. |
+| `PLAYSET-BUILD.txt` | Version, base LarpCity version, source commit and the SHA-256 of `larp.exe`. |
+| `PLAYSET-LICENSE.txt` | GPL-3.0. |
+
+Your saves, `data\`, `cache\`, `options.ini`, `user.env` and `user.ps1` are never in the zip, so it never
+overwrites them.
+
+**Check a download:** the release notes list the SHA-256 of the zip and of `larp.exe`. In PowerShell:
+`Get-FileHash .\jords-playset-v1.0.0-windows-amd.zip -Algorithm SHA256`.
+
+---
+
+## 3. Update
+
+- **New playset release on the same LarpCity version:** extract the new playset zip over `Larp\`, as in step 2.
+- **New playset release on a newer LarpCity version:** first extract LarpCity's **UPDATE** zip of that
+  version over `Larp\` (or set up its FULL zip in a new folder and copy `cache\`, `data\` and
+  `game-dir.txt` across), then the playset zip.
+- **Back to plain LarpCity:** extract LarpCity's UPDATE zip of your version over `Larp\`. It replaces
+  `larp.exe` and `launch.ps1`. Delete `bin\playset.env`.
+
+The release notes say whether the shaders compile again after the update (`Shader cache: NONE / PARTIAL /
+FULL`, as LarpCity labels its releases).
+
+---
+
+## 4. What's in it, in detail
+
+### HUD-less FSR frame generation (own)
+
+**Problem:** with frame generation on, the phone, HUD text and the little icons in the world looked grainy
+or smeared, mostly while moving or scrolling. Frame generation needs the frame **without** the HUD, so it
+can build the in-between frames from the scene alone and put the HUD back on top. In this game the last pass
+grades (colour-corrects) one picture that the HUD has *already* been drawn into, so larp's HUD capture never
+found the moment to copy the picture. Frame generation got no HUD-less frame at all.
+
+**Fix:** the playset copies that picture just before the first HUD draw goes into it. After the game's last
+pass, it runs that same pass a second time on the copy, into a texture of its own. That gives a correctly
+graded frame without the HUD, and AMD's frame generation gets it with every frame.
+
+- **On by default** whenever frame generation is on. `LARP_FG_HUDLESS=0` switches it off (frame generation
+  then works as in plain LarpCity).
+- The log (`logs\play.log`) says `the colour without the interface is graded by the title's last pass (first time)`
+  when it works.
+- Cost: one extra full-screen pass and three picture copies a frame. Hardly measurable.
+- The HUD in generated frames is the HUD of the newest real frame. So scrolling text moves at the game's own
+  frame rate, not the generated one. That's how AMD's frame generation handles a HUD; it no longer smears.
+
+### Minimap zoom (own)
+
+Two rows in **F10 → HUD → Minimap**:
+
+| Row | What it does | Choices |
+|---|---|---|
+| **Minimap zoom** | How far the normal minimap shows | the game's own, 0.75x, 0.9x, 1.1x, 1.25x, 1.5x, 1.75x, 2x, 2.5x, 3x |
+| **Minimap zoom, expanded** | How far the expanded minimap shows (after pressing the expand button) | the same |
+
+Higher = more zoomed **out** (more of the map). For a minimap like the previous game's, try **1.25x** normal and
+**2x** expanded. It applies straight away and is saved in `data\7952987A\settings.ini`. Build 1.0.2.1 only. On
+another build the rows do nothing and the log says so.
+
+### Map cursor (own)
+
+- When the world map closes, the mouse is captured again at once. Before, the cursor stayed on screen until
+  you moved the mouse.
+- On the map, a controller press hands the map cursor back to the game, until the mouse moves again. Mission
+  markers centre the map where they should, not where the mouse was.
+
+### Overlay counts AMD's generated frames (own)
+
+With `LARP_FSR_FG_PROXY=1`, AMD's swap chain makes the generated frames, so larp didn't see them and the
+performance overlay showed the base frame rate. The overlay now counts them.
+
+### FSR 4 frame generation on AMD's swap chain (SousaTrashBin)
+
+`LARP_FSR_FG_PROXY=1`, `LARP_FSR_FG_VERSION=4.0.2`, `LARP_ANTILAG2_FG=1`
+
+AMD's own frame-generation swap chain presents and paces the generated frames (smoother than larp's own
+presenter on Radeon). It uses FSR 4 frame generation where the driver offers it and FSR 3.1 otherwise. Anti-Lag 2
+is told which frames are generated. Needs **F10 → Frames → Frame generator: FSR** and frame generation on.
+
+### Tree outline fix (bobjoe400)
+
+`LARP_KILLS_GO_ON=all`
+
+On AMD, trees and foliage against the sky had dark outlines. This shader translation keeps the neighbouring
+pixels running where the original discards them, which removes the outlines. It's part of the shader cache:
+switching it compiles the shaders again.
+
+### Sharper textures: mip bias (egemego) and anisotropic filtering (larp-winner)
+
+`LARP_MIP_BIAS=auto-soft`, `LARP_ANISOTROPY=16`
+
+- **Mip bias:** with FSR upscaling, the game picks textures for the lower render size. `auto-soft` shifts them
+  toward the display size, so textures are sharper without shimmering. `auto` is the full, sharper shift.
+  A number sets a fixed offset (negative = sharper).
+- **Anisotropic filtering:** the console build filters at 2x to 8x. The playset raises every anisotropic
+  sampler to at least 16x, so roads and ground at flat angles stay sharp. The first start after changing it
+  re-makes the affected pipelines once.
+
+### AMD driver crash workarounds (Jaxe)
+
+`LARP_AMD_LEAVE_OUT` (on for AMD cards by default, in larp itself)
+
+Three draws make AMD's driver lose the device (crash with `-2005270523`). They're left out on AMD cards. The
+log lists them. `LARP_AMD_LEAVE_OUT=off` draws them again, for testing a new driver.
+
+### Recording order and async compute (harp)
+
+`LARP_RECORD_ORDER`, `LARP_ASYNC_COMPUTE` (both on in larp itself)
+
+Larp's recording threads take each frame's longest tasks first, so one long task no longer finishes last.
+With larp's extra recording threads, the game's async compute stays on.
+
+### Input and audio (LarpCity switches the playset turns on)
+
+| Switch | Playset | What |
+|---|---|---|
+| `LARP_MOUSE_CAMERA` | `direct` | The mouse turns the camera 1:1, without the stick's dead zone and smoothing. |
+| `LARP_KEYBOARD_DRIVING` | `1` | Drive with W/S/A/D, Space for the handbrake. |
+| `LARP_AUDIO_LOCK` | `1` | The audio heap stays in RAM: no crackle after long sessions. |
+| `LARP_XMA_PRIORITY` | `2` | The audio decoder runs above the GPU helper threads: no audio stutter on 8-core CPUs. |
+
+### FSR Ray Regeneration (SousaTrashBin), off
+
+`LARP_FSR_RR=1` to try it. AMD's denoiser on the game's reflections. Reflections are cleaner standing still,
+but it ghosts badly when moving and costs frames, so the playset leaves it off. The denoiser DLL is in the
+zip, so you can try it with one line in `user.env`.
+
+Every switch is also in the full [switch reference](environment-variables.md), marked *Jord's Playset*
+where the playset sets it.
+
+---
+
+## 5. Changing the defaults
+
+Don't edit `bin\playset.env`: every playset update replaces it. Put your changes in **`user.env`** beside
+`options.ini` (copy `user.example.env` to `user.env`). It's read after the playset's file, so it wins.
+
+```ini
+# user.env examples
+LARP_ANISOTROPY=8          # 8x instead of 16x
+LARP_MIP_BIAS=auto         # sharper textures than auto-soft
+LARP_FG_HUDLESS=0          # switch the HUD-less frame generation off
+LARP_FSR_FG_PROXY=         # nothing after = = the playset default is switched off: larp presents frame generation itself
+LARP_FSR_RR=1              # try Ray Regeneration
+```
+
+Settings that have an F10 row (resolution, upscaler, frame generation, HDR, controls, minimap zoom) are best set
+in F10: a switch for them locks the F10 row.
+
+---
+
+## 6. Starting F10 settings
+
+A new install starts with the settings I play with. On the first start, when there's no
+`data\7952987A\settings.ini` yet, the launcher copies `bin\playset-settings.ini` and
+`bin\playset-menu_style.ini` there. The console window says `playset starting settings: ...`.
+
+- **An existing install keeps its own settings.** If `settings.ini` is already there, nothing is copied or
+  changed, ever, also after an update.
+- **Everything stays changeable in F10.** These are starting values, not locked switches. F10 writes every
+  change to `settings.ini` as usual.
+- **To start over** with the playset's settings, delete (or rename) `data\7952987A\settings.ini` and
+  `menu_style.ini` and start the game. Your saves are in `data\7952987A\saves\` and aren't touched.
+
+| F10 | Starting value | Why |
+|---|---|---|
+| Picture → Upscaler | FSR | FSR 4 on RDNA 4, FSR 3.1 otherwise: sharper than the game's own two-thirds upscale. |
+| Picture → Upscaler mode | Ultra quality (0.77) | Close to native sharpness for a small cost. Quality (0.667) for more frames. |
+| Picture → Upscaler sharpening | 0.3 | Light sharpening, no halos. |
+| Picture → Frame-rate cap | 60 | The game's own frame rate. Frame generation doubles what you see. |
+| Frames → Frame generator | FSR | AMD's frame generation, through AMD's swap chain (`LARP_FSR_FG_PROXY=1`). |
+| Frames → Frame generation | 2x | One generated frame per real frame. |
+| Anti-Lag 2 | on | Less input delay with frame generation. |
+| Vignette | off | No darkened screen corners. |
+| Display mode | borderless | Alt-tab without a mode switch. |
+| DualSense triggers | on | Adaptive triggers on a DualSense (USB or Bluetooth). |
+
+**Not in the starting settings, set these yourself:**
+
+- **Resolution:** set it to your screen's in F10 (I play at 2560x1440). It applies at the next start.
+- **HDR:** only if your screen does HDR: `LARP_HDR=1` in `user.env`.
+- **Minimap zoom:** the game's own by default. For a minimap like the previous game's, try **1.25x** normal
+  and **2x** expanded (F10 → HUD → Minimap).
+- **Button prompts:** LarpCity's launcher picks them from the controller you use.
+- **Graphics quality options** (shadows, distances and so on) stay at the game's own console values. On 16 GB
+  cards, don't set them all to the highest at once: the card runs out of memory (about 16.5 GB wanted against
+  a 14 GB budget) and the game crashes.
+
+Because the playset brings its own starting settings, LarpCity's "recommended settings for this PC" prompt
+(which only appears on a fresh `settings.ini`) doesn't appear on a playset install.
+
+---
+
+## 7. Troubleshooting
+
+LarpCity's [troubleshooting guide](troubleshooting-and-crashes.md) covers exit codes and crashes. Playset-specific:
+
+| Symptom | Try |
+|---|---|
+| HUD flickers, looks doubled, or colours are off around it in generated frames | `LARP_FG_HUDLESS=0` in `user.env`. Please report it ([section 9](#9-reporting-a-problem)). |
+| Frame generation does nothing | F10 → Frames: generator **FSR** and 2x. The log should say AMD's swap chain is in use. If your driver refuses FSR 4, `LARP_FSR_FG_VERSION=3.1`. |
+| Uneven pacing with frame generation | Try without AMD's swap chain: `LARP_FSR_FG_PROXY=` and `LARP_ANTILAG2_FG=` (both empty) in `user.env`. |
+| Device removed (`-2005270523`) on AMD | Check that the log lists `AMD driver crash workarounds`. A newer driver may have new programs; report it with the log. |
+| Shimmering textures | `LARP_MIP_BIAS=` (empty) or a smaller number (`-0.5`). |
+| Minimap zoom rows do nothing | Only build 1.0.2.1 is supported. The log says `minimap: zoom hook installed` on a supported build. |
+| The game compiles shaders at every start | Something deletes `cache\`, often antivirus. See LarpCity's `2b-Optional-Defender-Exclusion-RunAsAdmin.bat`. |
+
+---
+
+## 8. Known issues
+
+- **Phone scrolling with frame generation** looks less grainy with the HUD-less fix, but scrolling text still
+  moves at the game's real frame rate. AMD's frame generation takes the HUD from the newest real frame. A next
+  step (handing AMD the HUD layer itself) is being looked at.
+- **Ray Regeneration** ghosts when moving (off by default).
+- **The area-name popups** show only the first time you enter an area, as in the game itself. Showing them
+  every time is being looked at.
+
+---
+
+## 9. Reporting a problem
+
+Open an [issue](https://github.com/larperjord/jord-playset/issues) with:
+
+- the playset version (`PLAYSET-BUILD.txt`) and your card, driver and Windows version;
+- what you did and what happened;
+- `logs\play.log` from that session (it's written fresh at each start, so copy it before starting again);
+- your `user.env`, if you have one.
+
+Please don't report playset problems to LarpCity: check first whether plain LarpCity has the same problem.
+
+---
+
+## 10. What the playset never contains
+
+- No game files, code, assets or keys. You need your own copy of the game.
+- Nothing that unlocks paid content.
+- No downloader, telemetry or network use beyond what LarpCity itself does.
+- No changes to your saves.

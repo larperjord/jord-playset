@@ -13,6 +13,9 @@ build. For LarpCity's own builds, go to [larpcity/larp](https://github.com/larpc
 > Made for **AMD Radeon** on Windows (tested on a Radeon RX 7000-series card). It may run on other cards, but the defaults
 > are chosen for AMD.
 
+**Full guide: [docs/playset.md](docs/playset.md)** covers install, update, every feature, the starting settings,
+changing defaults, troubleshooting and known issues. What changed in each release is in [CHANGELOG.md](CHANGELOG.md).
+
 ---
 
 ## What's in it
@@ -35,7 +38,12 @@ Based on **LarpCity v1.3.1-amd-rc.3** (`release/amd-v1.3.1`).
 | FSR Ray Regeneration | AMD's denoiser on the game's reflections. Off: it ghosts badly when moving. | SousaTrashBin | `LARP_FSR_RR=1` to try it |
 | Input and audio | 1:1 mouse camera, keyboard driving, audio heap kept in RAM, audio decoder priority. | LarpCity | `LARP_MOUSE_CAMERA=direct`, `LARP_KEYBOARD_DRIVING=1`, `LARP_AUDIO_LOCK=1`, `LARP_XMA_PRIORITY=2` |
 
-The playset's defaults are in [`playset/playset.env`](playset/playset.env). Every LarpCity switch still works:
+**Starting settings:** a new install also starts with my F10 settings: FSR ultra quality, sharpening 0.3,
+FSR frame generation 2x, 60 cap, Anti-Lag 2 on, vignette off, borderless, DualSense triggers. They're written
+once, on the first start, and stay changeable in F10. An existing install keeps its own settings. Details and
+reasons: [docs/playset.md section 6](docs/playset.md#6-starting-f10-settings).
+
+The playset's default switches are in [`playset/playset.env`](playset/playset.env). Every LarpCity switch still works:
 see [docs/environment-variables.md](docs/environment-variables.md).
 
 ---
@@ -47,7 +55,9 @@ see [docs/environment-variables.md](docs/environment-variables.md).
    [quick start](docs/setup-and-quickstart.md) says (`configure.cmd` and your game folder).
 2. Download **`jords-playset-....zip`** from this repository's
    [Releases](../../releases) and extract it **over** that `Larp\` folder, replacing the files it asks about.
-3. Start the game with **`series-x.cmd`** as usual. The console window says `playset defaults: ...`.
+3. Start the game with **`series-x.cmd`** (16 GB cards) or **`series-s.cmd`** (8-12 GB) as usual. The console
+   window says `playset defaults: ...`, and on a new install `playset starting settings: ...`.
+4. Set your screen's resolution in **F10** (it applies at the next start).
 
 The first start compiles shaders again (once), like after any new `larp.exe`.
 

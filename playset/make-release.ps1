@@ -14,7 +14,9 @@ Set-Location $repo
 
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
 $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE '.rustup' }
-$env:RUSTFLAGS = "--remap-path-prefix=$repo=playset --remap-path-prefix=$cargoHome=cargo --remap-path-prefix=$rustupHome=rustup"
+# (CARGO_ENCODED_RUSTFLAGS, flags split by 0x1f: a folder name may hold spaces)
+$env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$repo=playset", "--remap-path-prefix=$cargoHome=cargo", "--remap-path-prefix=$rustupHome=rustup") -join [char]0x1f
+Remove-Item env:RUSTFLAGS -ErrorAction SilentlyContinue
 $env:CARGO_TARGET_DIR = Join-Path $repo 'target-release'
 cargo build --release -p larp
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed ($LASTEXITCODE)" }
@@ -28,7 +30,7 @@ if (-not (Test-Path $shaders)) { throw 'no shader-replace folder from the build'
 # No local path may be left in the program.
 $bytes = [IO.File]::ReadAllBytes($exe)
 $text = [Text.Encoding]::ASCII.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes)
-foreach ($p in @($repo, $env:USERPROFILE, $env:USERNAME + '\')) {
+foreach ($p in @($repo, $env:USERPROFILE, (Split-Path -Parent $repo)) | Where-Object { $_ -and $_.Length -gt 3 }) {
     if ($text.IndexOf($p, [StringComparison]::OrdinalIgnoreCase) -ge 0) { throw "larp.exe still names $p" }
 }
 
@@ -39,7 +41,7 @@ $larp = Join-Path $stage 'Larp'
 $bin = Join-Path $larp 'bin'
 New-Item -ItemType Directory -Force (Join-Path $bin 'shader-replace') | Out-Null
 Copy-Item $exe $bin
-Copy-Item (Join-Path $PSScriptRoot 'launch.ps1'), (Join-Path $PSScriptRoot 'playset.env') $bin
+Copy-Item (Join-Path $PSScriptRoot 'launch.ps1'), (Join-Path $PSScriptRoot 'playset.env'), (Join-Path $PSScriptRoot 'playset-settings.ini'), (Join-Path $PSScriptRoot 'playset-menu_style.ini') $bin
 Copy-Item (Join-Path $shaders '*') (Join-Path $bin 'shader-replace') -Recurse
 if ($Denoiser) {
     New-Item -ItemType Directory -Force (Join-Path $bin 'fsr') | Out-Null
