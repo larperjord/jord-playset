@@ -250,6 +250,8 @@ A new install starts with the settings I play with. On the first start, when the
 | Frames → Frame generation | 2x | One generated frame per real frame. |
 | Anti-Lag 2 | on | Less input delay with frame generation. |
 | Vignette | off | No darkened screen corners. |
+| Picture → Minimap zoom | 3x | The minimap shows much more of the map around you, so you see turns and areas coming. |
+| Picture → Minimap zoom, expanded | 3x | The same for the zoomed-out minimap (D-pad Down). |
 | Display mode | borderless | Alt-tab without a mode switch. |
 | DualSense triggers | on | Adaptive triggers on a DualSense (USB or Bluetooth). |
 
@@ -257,8 +259,6 @@ A new install starts with the settings I play with. On the first start, when the
 
 - **Resolution:** set it to your screen's in F10 (I play at 2560x1440). It applies at the next start.
 - **HDR:** only if your screen does HDR: `LARP_HDR=1` in `user.env`.
-- **Minimap zoom:** the game's own by default. For a minimap like the previous game's, try **1.25x** normal
-  and **2x** expanded (F10 → HUD → Minimap).
 - **Button prompts:** LarpCity's launcher picks them from the controller you use.
 - **Graphics quality options** (shadows, distances and so on) stay at the game's own console values. On 16 GB
   cards, don't set them all to the highest at once: the card runs out of memory (about 16.5 GB wanted against

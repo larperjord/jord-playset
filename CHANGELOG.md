@@ -6,6 +6,7 @@ What changed in each Jord's Playset release. LarpCity's own changes are in its
 ## Next release
 
 - PlayStation touchpad: map pan and pinch only by default (`LARP_DS_TOUCHPAD=map`), no accidental d-pad swipes while playing. A press still opens the map.
+- Starting settings: both minimap zooms at 3x (normal and expanded).
 
 ## v1.0.0 (2026-12-10), on LarpCity v1.3.1-amd-rc.3
 
