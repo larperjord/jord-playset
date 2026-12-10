@@ -193,6 +193,7 @@ With larp's extra recording threads, the game's async compute stays on.
 |---|---|---|
 | `LARP_MOUSE_CAMERA` | `direct` | The mouse turns the camera 1:1, without the stick's dead zone and smoothing. |
 | `LARP_KEYBOARD_DRIVING` | `1` | Drive with W/S/A/D, Space for the handbrake. |
+| `LARP_DS_TOUCHPAD` | `map` | PlayStation touchpad: drag and pinch on the world map only. No d-pad swipes while playing, which a thumb triggers too easily. Pressing it still opens the map. `auto` brings the swipes back. |
 | `LARP_AUDIO_LOCK` | `1` | The audio heap stays in RAM: no crackle after long sessions. |
 | `LARP_XMA_PRIORITY` | `2` | The audio decoder runs above the GPU helper threads: no audio stutter on 8-core CPUs. |
 
