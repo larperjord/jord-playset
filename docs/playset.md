@@ -43,19 +43,24 @@ cards, but its defaults (AMD's frame-generation swap chain, the AMD crash workar
 You need your own copy of the game, unpacked, as LarpCity's
 [quick start](setup-and-quickstart.md) describes.
 
-1. **LarpCity first.** Download LarpCity's **`...-windows-amd-FULL.zip`** for the version named in the
-   playset release's notes ([larpcity/larp releases](https://github.com/larpcity/larp/releases)). Unpack it,
-   run `configure.cmd` and pick your game folder. If you already have that LarpCity version set up, use that
-   folder.
-2. **Then the playset.** Download **`jords-playset-v<version>-windows-amd.zip`** from the playset's
-   [Releases](https://github.com/larperjord/jord-playset/releases). Extract it **over** the `Larp\` folder (the
-   zip holds a `Larp\` folder too) and let it replace the files.
-3. **Start** with `series-x.cmd` (16 GB cards) or `series-s.cmd` (8-12 GB cards), as with LarpCity. The
-   console window shows `playset defaults: ...\bin\playset.env` and the playset's build line.
-4. **First start:** the shaders compile again, once, behind the counter at the top of the window. Your input
-   is held until it reaches 100%. With a new driver or a new `larp.exe` this happens again.
+**Easiest: the FULL zip.** Download **`jords-playset-v<version>-windows-amd-FULL.zip`** from the
+[Releases](https://github.com/larperjord/jord-playset/releases). It's LarpCity's AMD package with the playset
+already in it.
 
-What the zip puts in `Larp\`:
+1. Right-click the zip, Properties, tick **Unblock**, OK (otherwise Windows can block the scripts).
+2. Extract it anywhere, for example `C:\Games`. You get a `Larp` folder.
+3. In `Larp`, run `configure.cmd` and pick your unpacked game folder.
+4. **Start** with `series-x.cmd` (16 GB cards) or `series-s.cmd` (8-12 GB cards). The console window shows
+   `playset defaults: ...\bin\playset.env` and, on a new install, `playset starting settings: ...`.
+5. **First start:** the shaders compile, once, behind the counter at the top of the window (10-30 minutes).
+   Your input is held until it reaches 100%. Then press Enter or Start on the grey screen.
+6. Set your screen's resolution in F10 and restart once.
+
+**Already have the matching LarpCity version set up?** Download **`jords-playset-v<version>-windows-amd.zip`**
+(the playset's files only) and extract it into the folder that *contains* your `Larp` folder, so the two
+`Larp` folders merge, replacing files. Check: `Larp\bin\playset.env` exists, and there's no `Larp\Larp`.
+
+What the playset adds to LarpCity's `Larp\` folder:
 
 | File | What it is |
 |---|---|

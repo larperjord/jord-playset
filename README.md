@@ -83,14 +83,14 @@ matters more than the card.
 
 ## Install
 
-1. Download and unpack LarpCity's **AMD FULL** zip of the version named above
-   ([larpcity/larp releases](https://github.com/larpcity/larp/releases)), and set it up as its
-   [quick start](docs/setup-and-quickstart.md) says (`configure.cmd` and your game folder).
-2. Download **`jords-playset-....zip`** from this repository's
-   [Releases](../../releases) and extract it **over** that `Larp\` folder, replacing the files it asks about.
-3. Start the game with **`series-x.cmd`** (16 GB cards) or **`series-s.cmd`** (8-12 GB) as usual. The console
-   window says `playset defaults: ...`, and on a new install `playset starting settings: ...`.
-4. Set your screen's resolution in **F10** (it applies at the next start).
+**New install (easiest):** download **`jords-playset-<version>-windows-amd-FULL.zip`**. It's LarpCity v1.3.1-amd-rc.3 with the playset already in it.
+1. Extract it anywhere, for example `C:\Games`. You get a `Larp` folder.
+2. In `Larp`, run `configure.cmd` and pick your unpacked game folder (the one with `game_scarlett_master.exe`).
+3. Start `series-x.cmd` (16 GB cards) or `series-s.cmd` (8-12 GB cards). Set your screen's resolution in F10.
+
+**Already have LarpCity v1.3.1-amd-rc.3 set up?** Download **`jords-playset-<version>-windows-amd.zip`** (playset files only) and extract it into the folder that *contains* your `Larp` folder, so it merges, replacing files. `Larp\bin\playset.env` should exist afterwards.
+
+Right-click a downloaded zip, Properties, tick **Unblock**, before extracting: otherwise Windows can block the scripts.
 
 The first start compiles shaders again (once), like after any new `larp.exe`.
 
