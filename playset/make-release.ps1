@@ -78,15 +78,15 @@ $zip = Join-Path $out "jords-playset-v$Version-windows-amd.zip"
 New-Zip $larp $zip
 $sums = @("$((Get-FileHash $zip -Algorithm SHA256).Hash)  $(Split-Path -Leaf $zip)")
 if ($Full) {
-    $full = Join-Path $out 'full'
-    Remove-Item -Recurse -Force $full -ErrorAction SilentlyContinue
-    Expand-Archive -LiteralPath $Full -DestinationPath $full
-    if (-not (Test-Path (Join-Path $full 'Larp\configure.cmd'))) { throw "$Full has no Larp\configure.cmd: not a LarpCity FULL zip" }
-    Copy-Item (Join-Path $larp '*') (Join-Path $full 'Larp') -Recurse -Force
+    $fullDir = Join-Path $out 'full'
+    Remove-Item -Recurse -Force $fullDir -ErrorAction SilentlyContinue
+    Expand-Archive -LiteralPath $Full -DestinationPath $fullDir
+    if (-not (Test-Path (Join-Path $fullDir 'Larp\configure.cmd'))) { throw "$Full has no Larp\configure.cmd: not a LarpCity FULL zip" }
+    Copy-Item (Join-Path $larp '*') (Join-Path $fullDir 'Larp') -Recurse -Force
     (Get-Content -Raw (Join-Path $PSScriptRoot 'PLAYSET-README.txt')).Replace('{VERSION}', $Version).Replace('{BASE}', $Base) |
-        Set-Content -Encoding ascii -NoNewline (Join-Path $full 'Larp\PLAYSET-README.txt')
+        Set-Content -Encoding ascii -NoNewline (Join-Path $fullDir 'Larp\PLAYSET-README.txt')
     $fullZip = Join-Path $out "jords-playset-v$Version-windows-amd-FULL.zip"
-    New-Zip (Join-Path $full 'Larp') $fullZip
+    New-Zip (Join-Path $fullDir 'Larp') $fullZip
     $sums = @("$((Get-FileHash $fullZip -Algorithm SHA256).Hash)  $(Split-Path -Leaf $fullZip)") + $sums
     Write-Host "full zip: $fullZip"
 }
