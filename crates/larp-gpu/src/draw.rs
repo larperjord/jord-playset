@@ -6498,7 +6498,73 @@ impl State {
         if p.compute || p.mesh {
             return;
         }
-        crate::hudless::before_target_draw(list, target as This, p, triangle, &self.scissors, &|| self.reads(false));
+        crate::hudless::before_target_draw(
+            list,
+            target as This,
+            p,
+            triangle,
+            &self.scissors,
+            &|| self.reads(false),
+            &|size| self.full_size_input(size),
+        );
+    }
+
+    /// The one texture of `size` the bound pipeline's pixel stage reads
+    /// through a table, if there is exactly one (`crate::hudless`: the
+    /// picture the title's last pass grades).
+    fn full_size_input(&self, size: [u32; 2]) -> Option<This> {
+        let p = crate::pipeline::host_pipeline(self.pipeline as This)?;
+        let roots = self.roots_ref(false);
+        let mut found = None;
+        for stage in &p.stages {
+            for u in &stage.translated().used {
+                if u.kind != ResourceType::Srv || u.root != RootType::Table {
+                    continue;
+                }
+                let Some(Root::Table(table)) = roots.get(usize::from(u.slot)) else { continue };
+                let handle = table + u64::from(u.table_offset_dwords) * 4;
+                let Some(View::Shader(r, _)) = crate::descriptor::view(handle) else { continue };
+                let Some(texture) = crate::resource::host_made(r as This) else { continue };
+                // SAFETY: a live resource.
+                let d = unsafe { texture.GetDesc() };
+                if d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || [d.Width as u32, d.Height] != size {
+                    continue;
+                }
+                if found.is_some_and(|f| f != r) {
+                    return None;
+                }
+                found = Some(r);
+            }
+        }
+        found.map(|r| r as This)
+    }
+
+    /// With frame generation, after a draw of the title's last pass
+    /// (`crate::hudless::is_final`): the same draw again into a texture of
+    /// ours with the picture it grades swapped for this frame's copy without
+    /// the interface (`crate::hudless::regrade_begin`), then the title's
+    /// targets set again.
+    fn after_shown_draw(&mut self, list: &HostList, count: u32, instances: u32, from: u32, first_instance: u32) {
+        if self.depth != 0 || self.targets.len() != 1 {
+            return;
+        }
+        let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else { return };
+        if !crate::hudless::is_final(p) {
+            return;
+        }
+        let Some(host) = crate::host::host() else { return };
+        let Some(regrade) = crate::hudless::regrade_begin(list, self.targets[0] as This) else { return };
+        // (the title's own view of its target: the same format the pipeline draws in)
+        let desc = self.target_views.first().and_then(|record| record.desc());
+        let rtv = host.rtv(0, Some(&regrade.out), desc.as_ref());
+        // SAFETY: an open list with the pass's state set; ours is a render
+        // target of the presented texture's size and format.
+        unsafe {
+            list.list.OMSetRenderTargets(1, Some(&rtv), false, None);
+            list.list.DrawInstanced(count, instances, from, first_instance);
+        }
+        crate::hudless::regrade_end(list, regrade);
+        self.targets_viewed(list);
     }
 
     pub(crate) fn draw(
@@ -6555,6 +6621,9 @@ impl State {
                 list.list
                     .DrawInstanced(count, instances, from, first_instance)
             };
+            if crate::hudless::wanted() && count == 3 && instances == 1 {
+                self.after_shown_draw(list, count, instances, from, first_instance);
+            }
             if hud.is_some() { scissors(list, &self.scissors); }
             if frontend.is_some() {
                 viewports(list, &self.viewports);

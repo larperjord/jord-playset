@@ -27,7 +27,8 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
+    D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_NONE,
+    D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET,
     ID3D12Resource,
 };
 use windows::core::Interface;
@@ -176,13 +177,37 @@ pub(crate) fn before_target_draw(
     triangle: bool,
     scissors: &[RECT],
     reads: &dyn Fn() -> Vec<String>,
+    input: &dyn Fn([u32; 2]) -> Option<This>,
 ) {
     let Some(texture) = crate::resource::host_resource(target) else {
         return;
     };
+    if target as usize == GRADED.load(Ordering::Relaxed) {
+        graded_draw(list, target, texture, pipeline, triangle, reads);
+        return;
+    }
     let shown = texture.as_raw() as usize;
     if !SHOWN.iter().any(|s| s.load(Ordering::Relaxed) == shown) {
         return;
+    }
+    let key = std::ptr::from_ref(pipeline) as usize;
+    if triangle && !blends(pipeline) {
+        let final_key = FINAL.load(Ordering::Relaxed);
+        if final_key == 0 || final_key == key {
+            // SAFETY: a live texture.
+            let desc = unsafe { texture.GetDesc() };
+            if let Some(graded) = input([desc.Width as u32, desc.Height]) {
+                FINAL.store(key, Ordering::Relaxed);
+                if GRADED.swap(graded as usize, Ordering::Relaxed) != graded as usize {
+                    tracing::info!(
+                        pipeline = %pipeline.name,
+                        "frame generation: the title's last pass grades one full-size picture into the \
+                         texture it presents; the interface is drawn into that picture first, so the colour \
+                         without the interface is graded from a copy of it taken before the interface"
+                    );
+                }
+            }
+        }
     }
     if HERO_COMPOSITE
         .iter()
@@ -190,7 +215,6 @@ pub(crate) fn before_target_draw(
     {
         hero_scissor(shown, scissors);
     }
-    let key = std::ptr::from_ref(pipeline) as usize;
     // Lock-free caches for the handful of pipelines that ever draw into a
     // presented texture: avoids global mutex contention and per-draw shader
     // hash string scans on every backbuffer draw while FG is active.
@@ -531,7 +555,8 @@ fn hudless_texture(target: &ID3D12Resource, id: u64) -> Option<ID3D12Resource> {
     if slot.as_ref().is_none_or(|t| t.size != size || t.format != format.0) {
         let mut ours = desc;
         ours.Format = format;
-        ours.Flags = D3D12_RESOURCE_FLAG_NONE;
+        // (A render target too: the colour without the interface may be graded into it, `regrade_begin`.)
+        ours.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
         ours.Alignment = 0;
         // Textures a lease still holds stay alive in the lists that keep them.
         let textures = (0..HUD_RING)
@@ -621,4 +646,240 @@ pub(crate) fn presented(shown: &ID3D12Resource) -> Option<ID3D12Resource> {
         );
     }
     first.map(|c| c.texture)
+}
+
+
+// The title's last pass ([`FINAL`]: its host pipeline's address) grades one
+// full-size picture ([`GRADED`]: the title's texture) into the texture it
+// presents, with no blending; the interface is drawn into that picture before
+// (larp 1.3.1, build 1.0.2.1, any upscaler of ours). So the colour without the
+// interface is a copy of the picture taken in front of the first blended draw
+// into it after its last opaque one ([`graded_draw`]), graded into a texture of
+// ours by the same pass again after the title's own ([`regrade_begin`],
+// [`regrade_end`]: the picture's content swapped for the copy around it).
+static FINAL: AtomicUsize = AtomicUsize::new(0);
+static GRADED: AtomicUsize = AtomicUsize::new(0);
+
+/// Whether the pipeline blends into its first target.
+fn blends(pipeline: &HostPipeline) -> bool {
+    pipeline.state.contains("blend true")
+}
+
+/// Where the picture stands in the frame being drawn ([`crate::queue::presented`]'s count).
+struct GradedFrame {
+    /// The frame whose opaque draw into the picture came last.
+    scene: u64,
+    /// The frame a copy was taken in.
+    copied: u64,
+    /// The copy of this frame, with the title's texture it is of.
+    copy: Option<(u64, usize, ID3D12Resource)>,
+}
+
+static GRADED_FRAME: Mutex<GradedFrame> = Mutex::new(GradedFrame { scene: u64::MAX, copied: u64::MAX, copy: None });
+
+/// Textures of ours the size and format of the picture: copies of it without
+/// the interface, and copies of it as the title left it, in turn.
+const GRADED_RING: usize = 3;
+static GRADED_TEXTURES: Mutex<Option<([u32; 2], i32, Vec<ID3D12Resource>)>> = Mutex::new(None);
+static GRADED_NEXT: AtomicUsize = AtomicUsize::new(0);
+
+fn graded_texture(like: &ID3D12Resource, which: usize) -> Option<ID3D12Resource> {
+    // SAFETY: a live texture.
+    let desc = unsafe { like.GetDesc() };
+    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.MipLevels != 1 || desc.DepthOrArraySize != 1 {
+        return None;
+    }
+    let size = [desc.Width as u32, desc.Height];
+    let mut slot = lock(&GRADED_TEXTURES);
+    if slot.as_ref().is_none_or(|(s, f, _)| *s != size || *f != desc.Format.0) {
+        let mut ours = desc;
+        ours.Flags = D3D12_RESOURCE_FLAG_NONE;
+        ours.Alignment = 0;
+        let made = (0..GRADED_RING * 2)
+            .map(|_| crate::dlssfg::texture(&ours, D3D12_RESOURCE_STATE_COPY_DEST))
+            .collect::<Option<Vec<_>>>()?;
+        *slot = Some((size, desc.Format.0, made));
+    }
+    slot.as_ref().map(|(_, _, t)| t[which % t.len()].clone())
+}
+
+/// A draw into the picture the title's last pass grades: its last opaque
+/// full-size draw of a frame is the scene; in front of the first blended draw
+/// after it (the interface's first), the picture is copied.
+fn graded_draw(
+    list: &HostList,
+    target: This,
+    texture: &ID3D12Resource,
+    pipeline: &HostPipeline,
+    triangle: bool,
+    reads: &dyn Fn() -> Vec<String>,
+) {
+    let key = std::ptr::from_ref(pipeline) as usize;
+    let blended = blends(pipeline);
+    static SEEN: [AtomicUsize; 24] = [const { AtomicUsize::new(0) }; 24];
+    static SEEN_LEN: AtomicU32 = AtomicU32::new(0);
+    let n = (SEEN_LEN.load(Ordering::Acquire) as usize).min(SEEN.len());
+    if n < SEEN.len() && !SEEN[..n].iter().any(|s| s.load(Ordering::Relaxed) == key) {
+        SEEN[n].store(key, Ordering::Relaxed);
+        SEEN_LEN.store((n + 1) as u32, Ordering::Release);
+        let hashes: Vec<&str> = pipeline.stages.iter().map(|s| s.shader.hash.as_str()).collect();
+        tracing::info!(
+            pipeline = %pipeline.name,
+            hashes = ?hashes,
+            blended,
+            triangle,
+            reads = ?reads(),
+            "frame generation: this pipeline draws into the picture the title's last pass grades"
+        );
+    }
+    let frame = crate::queue::presented();
+    let mut state = lock(&GRADED_FRAME);
+    if !blended {
+        if triangle {
+            state.scene = frame;
+        }
+        return;
+    }
+    if state.scene != frame || state.copied == frame {
+        return;
+    }
+    state.copied = frame;
+    drop(state);
+    let Some(host_texture) = crate::resource::host_copy(target) else { return };
+    let Some(layout) = list.layout_now(&host_texture) else { return };
+    let at = GRADED_NEXT.fetch_add(1, Ordering::Relaxed) % GRADED_RING;
+    let Some(copy) = graded_texture(texture, at) else { return };
+    crate::cardzones::own(list, CARD_COPY);
+    let [to, back] = crate::barriers::around(texture, crate::barriers::WHOLE, layout, crate::barriers::ACCESS_COPY_SOURCE);
+    crate::barriers::record_textures(&list.list, std::slice::from_ref(&to));
+    // SAFETY: an open list; the source is in a copy-source layout in it, ours
+    // is a copy's destination of its size and format.
+    unsafe { list.list.CopyResource(&copy, texture) };
+    crate::barriers::record_textures(&list.list, std::slice::from_ref(&back));
+    list.keep(&copy);
+    list.hold(Box::new(host_texture));
+    lock(&GRADED_FRAME).copy = Some((frame, target as usize, copy));
+    static ONCE: AtomicBool = AtomicBool::new(false);
+    if !ONCE.swap(true, Ordering::Relaxed) {
+        tracing::info!(
+            pipeline = %pipeline.name,
+            "frame generation: the graded picture is copied in front of the interface's first draw (first time)"
+        );
+    }
+}
+
+/// Whether `pipeline` is the title's last pass ([`FINAL`]).
+pub(crate) fn is_final(pipeline: &HostPipeline) -> bool {
+    FINAL.load(Ordering::Relaxed) == std::ptr::from_ref(pipeline) as usize
+}
+
+/// What [`regrade_begin`] set up for [`regrade_end`].
+pub(crate) struct Regrade {
+    pub out: ID3D12Resource,
+    id: u64,
+    shown: usize,
+    picture: ID3D12Resource,
+    host_picture: Arc<crate::resource::HostTexture>,
+    layout: u32,
+    kept: ID3D12Resource,
+    without: ID3D12Resource,
+}
+
+/// After the title's last pass drew into presented texture `shown`: if this
+/// frame's picture was copied without the interface ([`graded_draw`]), the
+/// picture is kept aside and the copy put in its place, and a texture of ours
+/// for the pass to draw into again is made a render target. `None`: nothing
+/// recorded.
+pub(crate) fn regrade_begin(list: &HostList, shown: This) -> Option<Regrade> {
+    if list.hudless() != 0 {
+        return None;
+    }
+    let frame = crate::queue::presented();
+    let graded = GRADED.load(Ordering::Relaxed);
+    let (copied_in, of, without) = lock(&GRADED_FRAME).copy.take()?;
+    if copied_in != frame || of != graded {
+        return None;
+    }
+    let shown_texture = crate::resource::host_resource(shown)?;
+    let picture = crate::resource::host_resource(graded as This)?.clone();
+    let host_picture = crate::resource::host_copy(graded as This)?;
+    let layout = list.layout_now(&host_picture)?;
+    // SAFETY: live textures.
+    let (shown_desc, picture_desc) = unsafe { (shown_texture.GetDesc(), picture.GetDesc()) };
+    if shown_desc.Format != crate::host::swap_format(shown_desc.Format).unwrap_or_default() {
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Ordering::Relaxed) {
+            tracing::warn!(format = shown_desc.Format.0, "frame generation: the presented texture's format is not the swap chain's; the colour without the interface is not graded (said once)");
+        }
+        return None;
+    }
+    let id = HUD_NEXT_ID.fetch_add(1, Ordering::Relaxed) + 1;
+    let out = hudless_texture(shown_texture, id)?;
+    let kept = graded_texture(&picture, GRADED_RING + GRADED_NEXT.load(Ordering::Relaxed) % GRADED_RING)?;
+    let _ = picture_desc;
+    crate::cardzones::own(list, CARD_COPY);
+    use crate::barriers::{ACCESS_COPY_DEST, ACCESS_COPY_SOURCE, WHOLE, around, record_textures};
+    use crate::host::transition;
+    // The picture as the title left it, aside.
+    let [to, back] = around(&picture, WHOLE, layout, ACCESS_COPY_SOURCE);
+    record_textures(&list.list, std::slice::from_ref(&to));
+    // SAFETY: an open list; the picture is a copy source, ours a destination of its size and format.
+    unsafe { list.list.CopyResource(&kept, &picture) };
+    record_textures(&list.list, std::slice::from_ref(&back));
+    // The copy without the interface in its place.
+    let [to, back] = around(&picture, WHOLE, layout, ACCESS_COPY_DEST);
+    // SAFETY: an open list; our textures are in the states named.
+    unsafe {
+        list.list.ResourceBarrier(&[transition(&without, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+    }
+    record_textures(&list.list, std::slice::from_ref(&to));
+    // SAFETY: as above.
+    unsafe { list.list.CopyResource(&picture, &without) };
+    record_textures(&list.list, std::slice::from_ref(&back));
+    // SAFETY: as above.
+    unsafe {
+        list.list.ResourceBarrier(&[
+            transition(&without, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST),
+            transition(&out, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET),
+        ]);
+    }
+    Some(Regrade { out, id, shown: shown_texture.as_raw() as usize, picture, host_picture, layout, kept, without })
+}
+
+/// After the pass drew again into [`Regrade::out`]: the picture as the title
+/// left it put back, and our texture taken by the present as the frame's
+/// colour without the interface.
+pub(crate) fn regrade_end(list: &HostList, r: Regrade) {
+    use crate::barriers::{ACCESS_COPY_DEST, WHOLE, around, record_textures};
+    use crate::host::transition;
+    let [to, back] = around(&r.picture, WHOLE, r.layout, ACCESS_COPY_DEST);
+    // SAFETY: an open list; our textures are in the states named.
+    unsafe {
+        list.list.ResourceBarrier(&[
+            transition(&r.out, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST),
+            transition(&r.kept, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE),
+        ]);
+    }
+    record_textures(&list.list, std::slice::from_ref(&to));
+    // SAFETY: an open list; the picture is a copy destination, ours a source of its size and format.
+    unsafe { list.list.CopyResource(&r.picture, &r.kept) };
+    record_textures(&list.list, std::slice::from_ref(&back));
+    // SAFETY: as above.
+    unsafe {
+        list.list.ResourceBarrier(&[transition(&r.kept, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST)]);
+    }
+    list.keep(&r.out);
+    list.keep(&r.kept);
+    list.keep(&r.without);
+    list.hold(Box::new(r.host_picture));
+    let mut pending = lock(&HUD_PENDING);
+    pending.retain(|c| r.id.saturating_sub(c.id) < 16);
+    pending.push(Copied { id: r.id, target: r.shown, texture: r.out });
+    drop(pending);
+    list.mark_hudless(r.id);
+    HUD_COUNTS[HUD_COPIES].fetch_add(1, Ordering::Relaxed);
+    static ONCE: AtomicBool = AtomicBool::new(false);
+    if !ONCE.swap(true, Ordering::Relaxed) {
+        tracing::info!("frame generation: the colour without the interface is graded by the title's last pass (first time)");
+    }
 }
