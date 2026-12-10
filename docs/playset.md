@@ -250,8 +250,8 @@ A new install starts with the settings I play with. On the first start, when the
 | Frames → Frame generation | 2x | One generated frame per real frame. |
 | Anti-Lag 2 | on | Less input delay with frame generation. |
 | Vignette | off | No darkened screen corners. |
-| Picture → Minimap zoom | 3x | The minimap shows much more of the map around you, so you see turns and areas coming. |
-| Picture → Minimap zoom, expanded | 3x | The same for the zoomed-out minimap (D-pad Down). |
+| HUD → Minimap zoom | 3x | The minimap shows much more of the map around you, so you see turns and areas coming. |
+| HUD → Minimap zoom, expanded | 3x | The same for the zoomed-out minimap (D-pad Down). |
 | Display mode | borderless | Alt-tab without a mode switch. |
 | DualSense triggers | on | Adaptive triggers on a DualSense (USB or Bluetooth). |
 
