@@ -14,6 +14,10 @@ an Xbox Series title natively on Windows from files you supply: LarpCity's offic
 improvements from other forks and my own fixes. It stays on the newest LarpCity release, and I take in new
 performance and visual improvements as they turn up.
 
+**How it runs for me:** around **35 fps average** with **0.1% lows around 24-28 fps**, steady over several
+hour-long story sessions, at 2560x1440 with FSR Ultra quality and the other starting settings, on a Radeon
+RX 7000-series card.
+
 **This repository contains no game files, code or assets.** You need your own copy of the game. This project
 is not affiliated with or endorsed by the game's developer or publisher, and it's not an official LarpCity
 build. For LarpCity's own builds, go to [larpcity/larp](https://github.com/larpcity/larp/releases).

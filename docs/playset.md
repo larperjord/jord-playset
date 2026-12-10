@@ -29,6 +29,10 @@ The build I play myself, published as it is. It's three things on top of each ot
 On top of that, the playset turns on a set of switches by default (`bin\playset.env`), so the build plays the
 way I play it without anyone having to look up switches.
 
+**Performance on my PC:** around 35 fps average, with 0.1% lows around 24-28 fps, over several hour-long
+story sessions. That's at 2560x1440 with FSR Ultra quality and the other [starting settings](#6-starting-f10-settings),
+on a Radeon RX 7000-series card. Your numbers depend on your card, CPU and settings.
+
 It's made and tested on **AMD Radeon** (RX 7000 series, Windows 11). The playset's own code also runs on other
 cards, but its defaults (AMD's frame-generation swap chain, the AMD crash workarounds) are for AMD.
 
