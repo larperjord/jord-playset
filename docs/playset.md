@@ -253,7 +253,6 @@ A new install starts with the settings I play with. On the first start, when the
 | Vignette | off | No darkened screen corners. |
 | HUD → Minimap zoom | 3x | The minimap shows much more of the map around you, so you see turns and areas coming. |
 | HUD → Minimap zoom, expanded | 3x | The same for the zoomed-out minimap (D-pad Down). |
-| Quality → Imposter quality | ultra | Sharper stand-ins for far-away trees and buildings. |
 | Textures → Texture distance, distant | 4 | Sharper textures on distant models. 8 is sharper still, but costs the most card memory. |
 | Textures → Texture upgrades a frame | 10 | Sharp textures arrive sooner, less pop-in. |
 | Textures → Texture level bias | -0.5 | Finer texture levels farther out: distant leaves stay leaves. If distant foliage shimmers, set it to 0. |
