@@ -1,6 +1,10 @@
 //! The title's depth of field, as its programs name it ([`PROGRAMS`]).
 //! Nothing here changes what is drawn: the list is what a switch for the
-//! effect (issue #446, `LARP_DOF`) would act on, and there is none yet.
+//! effect by its passes (issue #446, `LARP_DOF`) would act on, and there is
+//! none yet. The `F10` `depth_of_field` row (`LARP_DEPTH_OF_FIELD=0`) leaves
+//! the effect out another way: the programs that work out a circle of
+//! confusion are translated with it made 0 (`larp_shader::emit::postfx`,
+//! [`crate::shader_cache`]), every pass still running.
 //!
 //! What the containers the title creates its pipelines with say
 //! (`pipeline::created`: the `PS_<name>_<hash>_Wrapped` each holds, and its

@@ -76,6 +76,15 @@ pub enum Target {
     /// The title's lens flares (`larp_hle::screenfx`): 0 left out, 1 as
     /// the title draws them.
     LensFlares,
+    /// The title's depth of field (`larp_gpu::shader_cache`: the programs
+    /// that work out a circle of confusion are translated with it made 0):
+    /// 0 left out, 1 as the title draws it. Read once, at the first
+    /// translation.
+    DepthOfField,
+    /// The title's heat haze (`larp_gpu::shader_cache`: its programs are
+    /// translated taking their own no-haze path): 0 left out, 1 as the
+    /// title draws it. Read once, at the first translation.
+    HeatHaze,
     /// The gameplay camera's horizontal field of view at 16:9 in one view,
     /// degrees (`larp_hle::fov`).
     Fov(FovView),
@@ -119,6 +128,7 @@ impl Target {
             Target::Language => Some("auto"),
             Target::FirstPerson => Some("off"),
             Target::Vignette | Target::FilmGrain | Target::LensFlares => Some("on"),
+            Target::DepthOfField | Target::HeatHaze => Some("on"),
             Target::Fov(_) => Some("the title's own"),
             Target::MinimapZoom(_) => Some("the title's own"),
             Target::WeatherFix => Some("off"),
@@ -150,6 +160,8 @@ impl Target {
             | Target::Vignette
             | Target::FilmGrain
             | Target::LensFlares
+            | Target::DepthOfField
+            | Target::HeatHaze
             | Target::Fov(_)
             | Target::MinimapZoom(_)
             | Target::Language => false,
@@ -670,6 +682,26 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
+        key: "depth_of_field",
+        page: Page::Picture,
+        label: "Depth of field",
+        about: "Experimental: the blur the title gives what is out of focus. Off keeps the whole picture in focus. Takes effect on next start.",
+        target: Target::DepthOfField,
+        choices: SWITCH,
+        when: When::Start("the title's shaders are translated with it once, at start"),
+        env: Some("LARP_DEPTH_OF_FIELD"),
+    },
+    Setting {
+        key: "heat_haze",
+        page: Page::Picture,
+        label: "Heat haze",
+        about: "Experimental: the shimmer the title draws over hot air. Off takes it away; the sky and the atmosphere stay as they are. Takes effect on next start.",
+        target: Target::HeatHaze,
+        choices: SWITCH,
+        when: When::Start("the title's shaders are translated with it once, at start"),
+        env: Some("LARP_HEAT_HAZE"),
+    },
+    Setting {
         key: "weather_fix",
         page: Page::Picture,
         label: "Weather fix",
@@ -877,6 +909,23 @@ mod picture_effect_tests {
             // F10 and settings.ini only: no variable for a look of the title's.
             assert_eq!(s.env, None);
             assert_eq!(s.when, When::Now);
+            assert_eq!(s.choices.iter().map(|c| (c.text, c.value)).collect::<Vec<_>>(), [("off", 0.0), ("on", 1.0)]);
+            // Left at default, the effect is as the title draws it.
+            assert_eq!(target.layer_default(), Some("on"));
+            assert!(!target.in_block());
+        }
+    }
+
+    #[test]
+    fn the_shader_effects_are_switches_with_a_variable_read_at_start() {
+        for (key, target, var) in [
+            ("depth_of_field", Target::DepthOfField, "LARP_DEPTH_OF_FIELD"),
+            ("heat_haze", Target::HeatHaze, "LARP_HEAT_HAZE"),
+        ] {
+            let s = option(key);
+            assert_eq!((s.target, s.env), (target, Some(var)));
+            // The title's shaders are translated with it once (`larp_gpu::shader_cache`).
+            assert!(matches!(s.when, When::Start(_)), "{key}");
             assert_eq!(s.choices.iter().map(|c| (c.text, c.value)).collect::<Vec<_>>(), [("off", 0.0), ("on", 1.0)]);
             // Left at default, the effect is as the title draws it.
             assert_eq!(target.layer_default(), Some("on"));

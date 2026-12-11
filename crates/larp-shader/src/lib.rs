@@ -43,7 +43,9 @@ pub enum ShaderError {
 /// `by_hash::ALIKE`, `emit/own_bits.rs` for wave64 CS > 32 threads on wave32
 /// hosts, `emit/bitcode/pairs.rs` for `Rule::LanePairs`, `emit/intersect.rs`
 /// for BVH ray-intersection opcodes, `emit/lower/perm.rs` for `v_perm_b32` /
-/// `v_movrel*`, and `emit/counted.rs` for shaders with backward branches).
+/// `v_movrel*`, `emit/counted.rs` for shaders with backward branches, and
+/// `emit/postfx.rs` for the programs a screen effect strip changes, keyed by
+/// `larp-gpu` `shader_cache` `postfx_key` instead: it changes nothing without one).
 pub(crate) const SCOPED_ALIKE: &str = include_str!("emit/alike.rs");
 pub(crate) const SCOPED_OWN_BITS: &str = include_str!("emit/own_bits.rs");
 pub(crate) const SCOPED_RAYQUERY: &str = include_str!("emit/rayquery.rs");
@@ -52,6 +54,7 @@ pub(crate) const SCOPED_PAIRS: &str = include_str!("emit/bitcode/pairs.rs");
 pub(crate) const SCOPED_INTERSECT: &str = include_str!("emit/intersect.rs");
 pub(crate) const SCOPED_PERM: &str = include_str!("emit/lower/perm.rs");
 pub(crate) const SCOPED_COUNTED: &str = include_str!("emit/counted.rs");
+pub(crate) const SCOPED_POSTFX: &str = include_str!("emit/postfx.rs");
 
 /// The translator's core sources, by which translations kept on disk tell
 /// whether this translator made them (`larp-gpu` `shader_cache`): a
@@ -109,6 +112,7 @@ pub fn scoped_sources() -> &'static [&'static str] {
         SCOPED_INTERSECT,
         SCOPED_PERM,
         SCOPED_COUNTED,
+        SCOPED_POSTFX,
     ]
 }
 
@@ -127,7 +131,11 @@ pub fn aux_sources() -> &'static [&'static str] {
 }
 
 /// The switches the translation of a shader reads (`LARP_...`): part of
-/// what a kept translation was made with.
+/// what a kept translation was made with. The screen effect options
+/// (`LARP_DEPTH_OF_FIELD`, `LARP_HEAT_HAZE` and their `F10` rows) are not
+/// among them: the translator reads none of them, `larp-gpu`'s `shader_cache`
+/// takes them from the settings and keys only the programs they change
+/// ([`emit::with_postfx_strips`]).
 pub const SWITCHES: &[&str] = &[
     "LARP_BVH_FENCES",
     "LARP_COHERENT_VIEWS",

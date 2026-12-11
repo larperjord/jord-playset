@@ -324,6 +324,8 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::Vignette
         | Target::FilmGrain
         | Target::LensFlares
+        | Target::DepthOfField
+        | Target::HeatHaze
         | Target::WeatherFix => switch_value(&text),
         // Nits, any number of the variable's range (`larp_gpu::hdr`).
         Target::HdrPaperWhite => nits_value(&text, 80.0, 500.0),
@@ -394,6 +396,10 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Vignette => crate::screenfx::set(crate::screenfx::Effect::Vignette, value == Some(0.0)),
         Target::FilmGrain => crate::screenfx::set(crate::screenfx::Effect::FilmGrain, value == Some(0.0)),
         Target::LensFlares => crate::screenfx::set(crate::screenfx::Effect::LensFlares, value == Some(0.0)),
+        // Read once, at the first translation (`larp_gpu::shader_cache`): at load, before the
+        // title runs.
+        Target::DepthOfField => larp_gpu::shader_cache::ask_depth_of_field(value != Some(0.0)),
+        Target::HeatHaze => larp_gpu::shader_cache::ask_heat_haze(value != Some(0.0)),
         Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::MinimapZoom(view) => crate::minimap::set(view, value.map(|v| v as f32)),
         Target::WeatherFix => crate::weather::set(value.map(|v| v >= 0.5)),
@@ -457,6 +463,8 @@ fn ours_status(target: Target) -> String {
         | Target::Vignette
         | Target::FilmGrain
         | Target::LensFlares
+        | Target::DepthOfField
+        | Target::HeatHaze
         | Target::HdrOutput
         | Target::HdrPaperWhite
         | Target::HdrPeakNits
@@ -1042,6 +1050,8 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::Vignette
             | Target::FilmGrain
             | Target::LensFlares
+            | Target::DepthOfField
+            | Target::HeatHaze
             | Target::HdrOutput
             | Target::HdrPaperWhite
             | Target::HdrPeakNits
@@ -1098,6 +1108,8 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::Vignette
             | Target::FilmGrain
             | Target::LensFlares
+            | Target::DepthOfField
+            | Target::HeatHaze
             | Target::HdrOutput
             | Target::HdrPaperWhite
             | Target::HdrPeakNits
@@ -1482,6 +1494,22 @@ mod tests {
     }
 
     #[test]
+    fn the_shader_effect_switches_take_off_and_on_from_their_variables() {
+        // `LARP_DEPTH_OF_FIELD=0` / `LARP_HEAT_HAZE=0` leave the effect out, as in VODKA.
+        for (key, var) in [("depth_of_field", "LARP_TEST_SHADER_EFFECT_DOF"), ("heat_haze", "LARP_TEST_SHADER_EFFECT_HAZE")] {
+            for off in ["0", "off", " OFF "] {
+                assert_eq!(from_env(key, var, off), Some(0.0), "{key}={off:?}");
+            }
+            for on in ["1", "on", "True"] {
+                assert_eq!(from_env(key, var, on), Some(1.0), "{key}={on:?}");
+            }
+            for junk in ["", "2", "maybe"] {
+                assert_eq!(from_env(key, var, junk), None, "{key}={junk:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_number_field_keeps_its_variables_range() {
         // `LARP_FRAME_RATE` is a field too, and no switch.
         const VAR: &str = "LARP_TEST_CAMERA_FRAME_RATE";
@@ -1508,7 +1536,17 @@ mod tests {
     fn the_effect_and_hdr_rows_are_at_default_in_a_new_settings_file() {
         // Nothing is asked of the title or the layer until a player says so.
         let file = file::File::parse(&file::default_text());
-        for key in ["vignette", "film_grain", "lens_flares", "motion_blur", "hdr", "hdr_paper_white", "hdr_peak_nits"] {
+        for key in [
+            "vignette",
+            "film_grain",
+            "lens_flares",
+            "depth_of_field",
+            "heat_haze",
+            "motion_blur",
+            "hdr",
+            "hdr_paper_white",
+            "hdr_peak_nits",
+        ] {
             let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
             let entry = file.entries().find(|e| e.key == key).unwrap_or_else(|| panic!("{key} is not in the file"));
             assert_eq!(parse(def, entry.value), Some(None), "{key} = {}", entry.value);

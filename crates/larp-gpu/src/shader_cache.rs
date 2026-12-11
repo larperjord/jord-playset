@@ -5,7 +5,9 @@
 //! (`larp_shader::emit::rules_for`), so a changed translator never serves
 //! an old translation, one that did not change keeps its translations
 //! through a rebuild, and a rule by hash edited, added or removed translates
-//! again only the programs it applies to. Entries go through
+//! again only the programs it applies to. The screen effects the screen effect
+//! options leave out of a program are part of its key too, and only of the
+//! keys of the programs they change ([`postfx_key`]). Entries go through
 //! `larp-pipeline`'s content-addressed cache, which writes them
 //! atomically; an entry that does not read back is translated again.
 //!
@@ -18,7 +20,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use larp_pipeline::{Cache, Converter};
-use larp_shader::emit::{HostShader, StaticSampler, UserData};
+use larp_shader::emit::{HostShader, StaticSampler, Strips, UserData};
 use larp_shader::resource::RootIndexedView;
 use larp_shader::{HwStage, RootType};
 
@@ -133,18 +135,146 @@ fn translation(
     id: &'static str,
     translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
 ) -> Result<HostShader, String> {
-    match CACHE.get() {
+    // The screen effects left out of this program ([`postfx_strips`]): set around the
+    // translation itself, so every way to it (a cache miss, the retry of an entry that does
+    // not read back, no cache) on whatever thread asks for it (a pipeline worker, the prewarm
+    // of earlier runs' pipelines, a title thread) translates with them; and part of the key
+    // of this program's entry alone ([`postfx_key`]).
+    let strips = postfx_strips(container);
+    let translate = |c: &[u8]| larp_shader::emit::with_postfx_strips(strips, || translate(c));
+    let out = match CACHE.get() {
         Some(cache) => cached(
             cache,
             id,
             build(),
             larp_shader::emit::host_uses_wave32(),
             larp_shader::emit::differs_by_diagnostics(container),
-            &larp_shader::emit::rules_for(container),
+            &postfx_key(larp_shader::emit::rules_for(container), strips),
             container,
             translate,
         ),
         None => translate(container),
+    };
+    if strips.any() {
+        stripped(container, id, strips, &out);
+    }
+    out
+}
+
+/// Whether each screen effect is kept, as the settings asked ([`ask_depth_of_field`],
+/// [`ask_heat_haze`]); kept unless asked otherwise.
+static KEEP_DEPTH_OF_FIELD: AtomicBool = AtomicBool::new(true);
+static KEEP_HEAT_HAZE: AtomicBool = AtomicBool::new(true);
+
+/// The screen effects left out, as they were asked at the first translation ([`postfx_asked`]).
+static ASKED: OnceLock<Strips> = OnceLock::new();
+
+/// Keeps the title's depth of field (`kept`) or leaves it out of the programs that work out a
+/// circle of confusion (the `F10` `depth_of_field` row, `LARP_DEPTH_OF_FIELD`). Given by
+/// `larp_hle::settings` when it loads, before the title runs: read once, at the first
+/// translation, so a later ask changes nothing until the next start.
+pub fn ask_depth_of_field(kept: bool) {
+    ask(&KEEP_DEPTH_OF_FIELD, kept, "depth_of_field", |s| s.dof);
+}
+
+/// Keeps the heat-haze shimmer distortion (`kept`) or takes the built-in zero-heat-haze skip
+/// path in `PS_EarlyComposite_HeatHaze_*` and `CS_*ApplyDiffusionInScattering_HeatHaze` (the
+/// `F10` `heat_haze` row, `LARP_HEAT_HAZE`); as [`ask_depth_of_field`].
+pub fn ask_heat_haze(kept: bool) {
+    ask(&KEEP_HEAT_HAZE, kept, "heat_haze", |s| s.heat_haze);
+}
+
+fn ask(keep: &AtomicBool, kept: bool, row: &str, left_out: fn(Strips) -> bool) {
+    keep.store(kept, Ordering::Relaxed);
+    if let Some(&asked) = ASKED.get()
+        && left_out(asked) == kept
+    {
+        tracing::warn!(
+            row,
+            kept,
+            "screen effects: asked after the first translation, it takes effect at the next start"
+        );
+    }
+}
+
+/// The strips for the screen effects kept or not.
+fn strips_of(depth_of_field: bool, heat_haze: bool) -> Strips {
+    Strips {
+        dof: !depth_of_field,
+        heat_haze: !heat_haze,
+    }
+}
+
+/// The screen effects left out, read once at the first translation (the settings ask before
+/// the title runs, [`ask_depth_of_field`]) and said then when any is. Ported from VODKA
+/// (skuza-oss/vodka v0.5.5, GPL-3.0), which has it from Darner's `darner-gpu` `shader_cache`
+/// (GPL-3.0-or-later, TrustNo1, release v2026.12.04.01). The translator reads none of them, so
+/// they are not in `larp_shader::SWITCHES`: only the programs they change get keys of their
+/// own ([`postfx_key`]).
+fn postfx_asked() -> Strips {
+    *ASKED.get_or_init(|| {
+        let asked = strips_of(
+            KEEP_DEPTH_OF_FIELD.load(Ordering::Relaxed),
+            KEEP_HEAT_HAZE.load(Ordering::Relaxed),
+        );
+        if asked.any() {
+            tracing::info!(
+                depth_of_field = !asked.dof,
+                heat_haze = !asked.heat_haze,
+                "screen effects left out (F10 depth_of_field / heat_haze, \
+                 LARP_DEPTH_OF_FIELD / LARP_HEAT_HAZE = 0): \
+                 the programs they change are translated without them"
+            );
+        }
+        asked
+    })
+}
+
+/// Which of the screen effects asked to be left out ([`postfx_asked`]) change the program of
+/// `container` (`larp_shader::emit::postfx_strips_for`: only a program of exactly the shape
+/// looked for); none when none is asked, without a look at the container.
+pub(crate) fn postfx_strips(container: &[u8]) -> Strips {
+    let asked = postfx_asked();
+    if !asked.any() {
+        return Strips::default();
+    }
+    larp_shader::emit::postfx_strips_for(container, asked)
+}
+
+/// The key part of a program's rules by hash (`larp_shader::emit::rules_for`), with the screen
+/// effects left out of it: `rules` unchanged when none is, so every other program keeps its
+/// entry, whatever the options; else a digest of its own for each set of them, so a
+/// translation is never served to a run that leaves out other effects. The strips' code
+/// (`larp_shader::emit::postfx_source`, a scoped source: not in [`build`]) is in it too, so an
+/// edit of it translates again only the programs it changes.
+fn postfx_key(rules: [u8; 32], strips: Strips) -> [u8; 32] {
+    if !strips.any() {
+        return rules;
+    }
+    static SOURCE: OnceLock<[u8; 32]> = OnceLock::new();
+    let source = SOURCE.get_or_init(|| *blake3::hash(larp_shader::emit::postfx_source().as_bytes()).as_bytes());
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&rules);
+    hasher.update(b"postfx strips");
+    hasher.update(&[u8::from(strips.dof), u8::from(strips.heat_haze)]);
+    hasher.update(source);
+    *hasher.finalize().as_bytes()
+}
+
+/// Says that a program was given out with screen effects left out: a warning when it does not
+/// translate without them.
+fn stripped(container: &[u8], id: &'static str, strips: Strips, out: &Result<HostShader, String>) {
+    let hash = blake3::hash(container).to_hex();
+    let hash = &hash[..16];
+    match out {
+        Err(e) => tracing::warn!(
+            hash,
+            entry = id,
+            ?strips,
+            error = %e,
+            "screen effects left out: the program does not translate without them"
+        ),
+        Ok(_) => tracing::debug!(hash, entry = id, ?strips, "screen effects left out of this program"),
     }
 }
 
@@ -557,4 +687,39 @@ fn scoped_rules_invalidation_preserves_unaffected_cache_entries() {
     // Aux-only edit leaves both `build_digest` and `rules` unchanged: 0 misses.
     assert_eq!(run_pass(&base_rules), 0);
     std::fs::remove_dir_all(dir).expect("remove test scoped cache");
+}
+
+#[cfg(test)]
+mod postfx_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_stripped_program_gets_a_key_of_its_own() {
+        let none = Strips::default();
+        // Nothing left out: the key part is the rules' own, as before the strips existed.
+        assert_eq!(postfx_key([7; 32], none), [7; 32]);
+        assert_eq!(postfx_key([0; 32], none), [0; 32]);
+        let keys = [
+            postfx_key([7; 32], Strips { dof: true, ..none }),
+            postfx_key([7; 32], Strips { heat_haze: true, ..none }),
+            postfx_key([7; 32], Strips { dof: true, heat_haze: true }),
+        ];
+        for (n, key) in keys.iter().enumerate() {
+            assert_ne!(*key, [7; 32]);
+            assert!(keys[n + 1..].iter().all(|other| other != key));
+        }
+        // And of the rules too.
+        assert_ne!(postfx_key([8; 32], Strips { dof: true, ..none }), keys[0]);
+    }
+
+    #[test]
+    fn each_effect_left_out_is_its_own_strip() {
+        let none = Strips::default();
+        // Every effect kept, as by default: nothing is left out.
+        assert_eq!(strips_of(true, true), none);
+        assert!(!strips_of(true, true).any());
+        assert_eq!(strips_of(false, true), Strips { dof: true, ..none });
+        assert_eq!(strips_of(true, false), Strips { heat_haze: true, ..none });
+        assert_eq!(strips_of(false, false), Strips { dof: true, heat_haze: true });
+    }
 }

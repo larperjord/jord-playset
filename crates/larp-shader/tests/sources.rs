@@ -54,6 +54,7 @@ const SCOPED: &[&str] = &[
     "emit/intersect.rs",
     "emit/lower/perm.rs",
     "emit/own_bits.rs",
+    "emit/postfx.rs",
     "emit/rayquery.rs",
     "emit/sites/plan.rs",
 ];
@@ -175,6 +176,7 @@ fn core_reaches_scoped_only_at_known_sites() {
                 || trimmed.contains("dx_code(")
                 || trimmed.contains("mod plan;")
                 || trimmed.contains("plan::")
+                || trimmed.contains("postfx::")
             {
                 actual_refs.push((name.clone(), trimmed.to_owned()));
             }
@@ -198,6 +200,8 @@ fn core_reaches_scoped_only_at_known_sites() {
         ("emit/lower.rs", "self.indexed_read(c, m0, regs)"),
         ("emit/lower.rs", "Ok(x) => self.perm_constant(a, b, x),"),
         ("emit/lower.rs", "Err(sv) => self.perm_dynamic(a, b, sv),"),
+        ("emit/mod.rs", "pub use postfx::{Strips, postfx_source, postfx_strips_for, with_postfx_strips};"),
+        ("emit/mod.rs", "postfx::apply(&mut native);"),
         ("emit/shader.rs", "self.m.pair_lanes(counter)?;"),
         ("emit/sites.rs", "mod plan;"),
         ("emit/sites.rs", "pub(crate) use plan::note;"),
@@ -288,6 +292,17 @@ fn core_reaches_scoped_only_at_known_sites() {
     assert_eq!(
         extract_exports("emit/counted.rs"),
         vec!["struct Counted<'a>", "fn new", "fn passes"]
+    );
+    assert_eq!(
+        extract_exports("emit/postfx.rs"),
+        vec![
+            "struct Strips",
+            "fn any",
+            "fn with_postfx_strips<R>",
+            "fn postfx_source",
+            "fn apply",
+            "fn postfx_strips_for"
+        ]
     );
 }
 
