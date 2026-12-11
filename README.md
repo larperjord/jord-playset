@@ -57,10 +57,14 @@ Based on **LarpCity v1.3.1-amd-rc.3** (`release/amd-v1.3.1`, commit `d61fde2`).
 | AMD driver crash workarounds | Leaves out three draws that AMD's driver loses the device on. | Jaxe, via SousaTrashBin | `LARP_AMD_LEAVE_OUT` (on for AMD) |
 | Recording order | Recording threads take each frame's longest tasks first. | harp | `LARP_RECORD_ORDER` (on) |
 | Async compute | Async compute stays on with the extra recording threads. | harp | `LARP_ASYNC_COMPUTE` (on) |
+| Phone photos | Photos taken with the in-game phone camera were all black on AMD: the picture is now copied in a readable state. | [VODKA](https://github.com/skuza-oss/vodka) 0.3.2 | always |
+| Water-edge halos | No more red, blue or purple outlines along water edges and around people over water. | hasmangreg & ivorycrayon (larpcity #1816), via VODKA | `LARP_ALIAS_OVERLAP_LIMIT` (on) |
+| Fast camera turns | The game's ~330°/s limit on the camera's turn between frames is removed, so fast mouse turns give FSR full motion vectors (less ghosting). | SASKOMANDO (SAS CNF launcher 1.4.2, larpcity #3362), via VODKA | `LARP_TURN_LIMIT=1` keeps the limit |
+| Small crash fixes | Upstream larp fixes #5466, #5473, #5488, #5490, #5504, #5522 (stale fog and cloud patches in open sky) and larpcity #3531 (water patch culling). | larp / larpcity, via VODKA 0.5.3 | always |
 | FSR Ray Regeneration | AMD's denoiser on the game's reflections. Off: it ghosts badly when moving. | SousaTrashBin | `LARP_FSR_RR=1` to try it |
 | Input and audio | 1:1 mouse camera, keyboard driving, audio heap kept in RAM, audio decoder priority. | LarpCity | `LARP_MOUSE_CAMERA=direct`, `LARP_KEYBOARD_DRIVING=1`, `LARP_AUDIO_LOCK=1`, `LARP_XMA_PRIORITY=2` |
 
-**Starting settings:** a new install also starts with my F10 settings: FSR ultra quality, sharpening 0.3,
+**Starting settings:** a new install also starts with my F10 settings: FSR ultra quality, sharpening 0.6,
 FSR frame generation 2x, 60 cap, Anti-Lag 2 on, vignette off, borderless, DualSense triggers. They're written
 once, on the first start, and stay changeable in F10. An existing install keeps its own settings. Details and
 reasons: [docs/playset.md section 6](docs/playset.md#6-starting-f10-settings).

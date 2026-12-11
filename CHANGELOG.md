@@ -3,6 +3,20 @@
 What changed in each Jord's Playset release. LarpCity's own changes are in its
 [releases](https://github.com/larpcity/larp/releases).
 
+## Unreleased, on LarpCity v1.3.1-amd-rc.3
+
+Ported from [VODKA](https://github.com/skuza-oss/vodka) (skuza, GPL-3.0), which carried most of them from
+larpcity and larp upstream. Only the parts that apply on AMD; VODKA itself is NVIDIA-only.
+
+- Phone camera photos are no longer all black on AMD (VODKA 0.3.2): the picture is taken to a copy-source
+  state for the copy the game reads it through.
+- No more red/blue/purple outlines along water edges (larpcity #1816 by hasmangreg and ivorycrayon;
+  `LARP_ALIAS_OVERLAP_LIMIT=0` turns it off).
+- Fast mouse turns keep full motion vectors for FSR: the game's ~330°/s camera turn limit between frames is
+  removed (SAS CNF launcher 1.4.2 by SASKOMANDO, larpcity #3362; `LARP_TURN_LIMIT=1` keeps the limit).
+- Crash and correctness fixes from larp upstream: #5466, #5473, #5488, #5490, #5504, #5522 (stale fog and
+  cloud patches in open sky), and larpcity #3531 (water patch culling shader).
+
 ## v1.0.1 (2026-12-10), on LarpCity v1.3.1-amd-rc.3
 
 - PlayStation touchpad: map pan and pinch only by default (`LARP_DS_TOUCHPAD=map`), no accidental d-pad swipes while playing. A press still opens the map.
