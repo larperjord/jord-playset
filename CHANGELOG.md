@@ -22,6 +22,13 @@ larpcity and larp upstream. Only the parts that apply on AMD; VODKA itself is NV
 - New F10 Display rows **Depth of field** and **Heat haze** (both on by default; take effect on the next start;
   `LARP_DEPTH_OF_FIELD=0`, `LARP_HEAT_HAZE=0`). From VODKA, after Darner / TrustNo1 and VIda. The first start
   after updating recompiles the shaders once.
+- CPU-side speedups from VODKA: fewer redundant buffer bindings, lock-free checks for already-made host copies,
+  cheaper lookups in the mip, queue and descriptor code.
+- VODKA's shader optimiser and fast-math, **opt-in** with `LARP_SHADER_OPT=vodka` (off by default; it gets its
+  own shader-cache keys, so the first start with it builds every shader again). On an RX 9070 XT the first test
+  went from about 31 to about 38 fps at the same spot, with the GPU wait per frame down from ~6 ms to ~2.4 ms.
+  It is new on AMD: AMD's compiler failed on one optimised shader, which is left out safely. Its guards against
+  red smoke and water-foam artefacts are included; VODKA's fast fract shortcut is not.
 
 ## v1.0.1 (2026-12-10), on LarpCity v1.3.1-amd-rc.3
 

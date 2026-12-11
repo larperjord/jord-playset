@@ -62,6 +62,8 @@ Based on **LarpCity v1.3.1-amd-rc.3** (`release/amd-v1.3.1`, commit `d61fde2`).
 | Fast camera turns | The game's ~330°/s limit on the camera's turn between frames is removed, so fast mouse turns give FSR full motion vectors (less ghosting). | SASKOMANDO (SAS CNF launcher 1.4.2, larpcity #3362), via VODKA | `LARP_TURN_LIMIT=1` keeps the limit |
 | Mirror makeup | Makeup and other colour layers render right in mirrors and close-ups on AMD. | SousaTrashBin (larpcity #3260/#3261) | always |
 | Depth of field and heat haze toggles | Two F10 Display rows to turn off the background blur and the shimmer over hot roads. Take effect on the next start. | Darner / TrustNo1 and VIda, via VODKA | `LARP_DEPTH_OF_FIELD=0`, `LARP_HEAT_HAZE=0` (both on by default) |
+| CPU speedups | Fewer redundant buffer bindings, lock-free checks and cheaper lookups on the render thread. | [VODKA](https://github.com/skuza-oss/vodka) | always |
+| Shader optimiser (test) | VODKA's DXIL optimiser and fast-math: less work for the card per frame. New on AMD, so opt-in; the first start with it rebuilds every shader. | VODKA | `LARP_SHADER_OPT=vodka` (off by default) |
 | Small crash fixes | Upstream larp fixes #5466, #5473, #5488, #5490, #5504, #5522 (stale fog and cloud patches in open sky) and larpcity #3531 (water patch culling). | larp / larpcity, via VODKA 0.5.3 | always |
 | FSR Ray Regeneration | AMD's denoiser on the game's reflections. Off: it ghosts badly when moving. | SousaTrashBin | `LARP_FSR_RR=1` to try it |
 | Input and audio | 1:1 mouse camera, keyboard driving, audio heap kept in RAM, audio decoder priority. | LarpCity | `LARP_MOUSE_CAMERA=direct`, `LARP_KEYBOARD_DRIVING=1`, `LARP_AUDIO_LOCK=1`, `LARP_XMA_PRIORITY=2` |
