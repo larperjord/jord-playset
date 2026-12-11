@@ -839,7 +839,7 @@ mod tests {
         let scoped = crate::scoped_sources();
         let aux = crate::aux_sources();
         assert!(!core.is_empty());
-        assert_eq!(scoped.len(), 8);
+        assert_eq!(scoped.len(), 9);
         assert_eq!(aux.len(), 5);
         for s in scoped {
             assert!(!core.contains(s), "scoped source leaked into core sources");
