@@ -111,6 +111,13 @@ fn build() -> &'static [u8; 32] {
         }
         // And which clean-up passes ran over the translated code.
         hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
+        // VODKA's optimiser (only when `LARP_SHADER_OPT` names one of its passes) bounds
+        // lane indices and ballot words by the host's widest wave (VODKA skuza-oss
+        // efcd2ae, larpcity #3145 lineage, GPL-3.0); nothing otherwise.
+        if larp_shader::emit::vodka_passes() {
+            hash.update(b"LARP_VODKA_MAX_WAVE=");
+            hash.update(&larp_shader::emit::host_max_wave().to_le_bytes());
+        }
         *hash.finalize().as_bytes()
     })
 }

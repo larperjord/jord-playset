@@ -850,8 +850,46 @@ impl Shader {
         // The clean-up, before anything is declared about the code: a
         // feature whose last use it removed must not be declared (the
         // validator compares the flags with what the code uses).
-        let passes = super::shader_opt() & super::bitcode::opt::MODULE;
-        if passes != 0 {
+        let opt = super::shader_opt();
+        // `FAST_FP` (VODKA skuza-oss 8c65543, larpcity #3145 lineage, GPL-3.0; off unless
+        // `LARP_SHADER_OPT` names it): `fast` flags on f32 arithmetic outside the strict
+        // cone, which keeps the position, depth, clip and cull outputs exact.
+        if opt & super::FAST_FP != 0 {
+            self.m.set_fast_fp(true);
+            let strict_outputs: Vec<u32> = self
+                .outputs
+                .iter()
+                .enumerate()
+                .filter(|(_, el)| matches!(el.kind, 3 | 4 | 5 | 17 | 18 | 19))
+                .map(|(id, _)| id as u32)
+                .collect();
+            self.m.set_strict_outputs(strict_outputs);
+            self.m.set_allow_fmad_contract(true);
+        }
+        let passes = opt & super::bitcode::opt::MODULE;
+        if opt & super::bitcode::opt::VODKA_PASSES != 0 {
+            // VODKA's optimiser in place of ours, only when a VODKA pass is named
+            // (`bitcode/vodka.rs`; VODKA skuza-oss 8c65543, larpcity #3145 lineage, GPL-3.0).
+            self.m.vk_optimise(opt & super::bitcode::opt::VODKA_MODULE);
+            let used = self.m.vk_usage();
+            for (flag, used) in [
+                (flags::ROVS, used.rovs),
+                (flags::WAVE_OPS, used.wave_ops),
+                (flags::INT64, used.int64),
+                (flags::TYPED_UAV_LOADS, used.typed_uav_loads),
+                (flags::RESOURCE_HEAP, used.heap_views),
+                (flags::SAMPLER_HEAP, used.heap_samplers),
+                (flags::ATOMIC_TYPED64 | flags::ATOMIC_HEAP64, used.atomic64),
+            ] {
+                if !used {
+                    self.flags &= !flag;
+                }
+            }
+            // Its interval-scan rewrite and lane folds can add wave operations.
+            if used.wave_ops {
+                self.flags |= flags::WAVE_OPS;
+            }
+        } else if passes != 0 {
             self.m.optimise(passes);
             let used = self.m.usage();
             for (flag, used) in [

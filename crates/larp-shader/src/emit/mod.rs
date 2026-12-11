@@ -126,8 +126,8 @@ use crate::{ShaderError, io, ir, resource, structure};
 
 pub use sampler::StaticSampler;
 pub use lower::{
-    bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_float_bits, host_nvidia, host_uses_wave32,
-    set_host_amd, set_host_max_wave, set_host_nvidia,
+    bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_float_bits, host_max_wave, host_nvidia,
+    host_uses_wave32, set_host_amd, set_host_max_wave, set_host_nvidia,
 };
 pub use rect::rect_list_gs;
 pub use shader::{
@@ -252,6 +252,29 @@ pub fn join_edges() -> bool {
 ///   which half has a lane (where every lane has one).
 ///   64 one read for one place of a buffer the program cannot change,
 ///   over the blocks above it.
+/// - `vodka` (any case): the passes above, every VODKA pass and both VODKA
+///   fast-math bits ([`VODKA`]).
+///
+/// VODKA's bits (VODKA skuza-oss 8c65543, larpcity #3145 lineage, GPL-3.0),
+/// never on unless named; when any of 128, 1024, 2048, 4096 or 8192 is named,
+/// VODKA's optimiser (`bitcode/vodka.rs`) runs in place of ours, with its own
+/// versions of 1..64:
+///   128 unsigned address bounds and integer cast chains (`INT_RANGE`).
+///   256 host float multiplication for the legacy multiply family
+///   ([`FAST_MUL_LEGACY`]), except in a program that classifies floats
+///   (`v_cmp_class`) or for a factor that may be ±Inf/NaN.
+///   512 fast math ([`FAST_FP`]): LLVM `fast` flags on f32 binary ops outside
+///   the strict cone (position/depth outputs, NaN/Inf tests, non-finite
+///   operands), direct `FMax`/`FMin`/med3/turns, `legacyF32ToF16`, and (with
+///   VODKA's optimiser) f32 algebraic folding and `FMad` contraction.
+///   1024 native float classification and folds for lane counts, uniform
+///   broadcasts, quad differences, float joins, and (with 512) f16 round
+///   trips (`IDIOMS`).
+///   2048 eliminate per-lane register selects where all uses share a guard,
+///   and reuse dominating values exposed by late rewrites (`GUARDS`).
+///   4096 coalescing contiguous raw SRV loads and Wave32 cooperative interval
+///   scan loop rewriting (`WIDE`).
+///   8192 raw SRV load reuse across write-free dominated blocks (`DOM_LOADS`).
 ///
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
@@ -275,16 +298,73 @@ pub fn defer_pixel_discards() -> bool {
     })
 }
 
-/// `LARP_SHADER_OPT`'s value; every pass when it is unset or
-/// unreadable.
+/// Whether [`shader_opt`] names one of VODKA's own passes, so VODKA's optimiser runs in
+/// place of ours (VODKA skuza-oss 8c65543, larpcity #3145 lineage, GPL-3.0). Its folds
+/// read [`host_max_wave`], which the shader cache then keys on too.
+pub fn vodka_passes() -> bool {
+    shader_opt() & bitcode::opt::VODKA_PASSES != 0
+}
+
+/// `LARP_SHADER_OPT` bit 256: the host's float multiply for the legacy multiply family
+/// (`0 × anything = 0` dropped where it cannot matter; VODKA skuza-oss 8c65543, larpcity
+/// #3145 lineage, GPL-3.0). Off unless named.
+pub(crate) const FAST_MUL_LEGACY: u32 = 256;
+
+/// `LARP_SHADER_OPT` bit 512: fast math (VODKA skuza-oss 8c65543, larpcity #3145
+/// lineage, GPL-3.0). LLVM/DXIL `fast` flags on f32 arithmetic outside
+/// `bitcode::Module::strict_fp_insts`, and f32/f16 max/min, med3, turns and f32-to-f16
+/// lowered to direct DXIL operations instead of their NaN/signed-zero exact forms.
+/// Off unless named.
+pub(crate) const FAST_FP: u32 = 512;
+
+/// Every bit `LARP_SHADER_OPT` can name.
+const SHADER_OPT_BITS: u32 =
+    bitcode::opt::ALL | bitcode::opt::VODKA_PASSES | FAST_MUL_LEGACY | FAST_FP;
+
+/// `LARP_SHADER_OPT=vodka`: our passes, every VODKA pass, [`FAST_MUL_LEGACY`] and
+/// [`FAST_FP`].
+pub const VODKA: u32 = SHADER_OPT_BITS;
+
+/// `LARP_SHADER_OPT`'s value; every pass of ours (none of VODKA's) when it is
+/// unset or unreadable, [`VODKA`] for `vodka`.
 fn parse_shader_opt(value: Option<&str>) -> u32 {
-    let parsed = value
-        .map(str::trim)
-        .and_then(|v| match v.strip_prefix("0x") {
-            Some(hex) => u32::from_str_radix(hex, 16).ok(),
-            None => v.parse().ok(),
-        });
-    parsed.map_or(bitcode::opt::ALL, |n| n & bitcode::opt::ALL)
+    let value = value.map(str::trim);
+    if value.is_some_and(|v| v.eq_ignore_ascii_case("vodka")) {
+        return VODKA;
+    }
+    let parsed = value.and_then(|v| match v.strip_prefix("0x") {
+        Some(hex) => u32::from_str_radix(hex, 16).ok(),
+        None => v.parse().ok(),
+    });
+    parsed.map_or(bitcode::opt::ALL, |n| n & SHADER_OPT_BITS)
+}
+
+#[cfg(test)]
+#[test]
+fn vodka_bits_are_off_unless_named() {
+    // Unset or unreadable: today's passes exactly, no VODKA bit (and so the same cache key).
+    assert_eq!(parse_shader_opt(None), bitcode::opt::ALL);
+    assert_eq!(bitcode::opt::ALL, 127);
+    assert_eq!(parse_shader_opt(Some("invalid")), bitcode::opt::ALL);
+    assert_eq!(parse_shader_opt(Some("127")), bitcode::opt::ALL);
+    assert_eq!(parse_shader_opt(Some("0")), 0);
+    assert_eq!(parse_shader_opt(None) & (FAST_MUL_LEGACY | FAST_FP | bitcode::opt::VODKA_PASSES), 0);
+    // `vodka`: ours, VODKA's and both fast-math bits.
+    for v in ["vodka", "VODKA", " Vodka "] {
+        let all = parse_shader_opt(Some(v));
+        assert_eq!(all & bitcode::opt::ALL, bitcode::opt::ALL);
+        assert_eq!(all & bitcode::opt::VODKA_PASSES, bitcode::opt::VODKA_PASSES);
+        assert_ne!(all & FAST_MUL_LEGACY, 0);
+        assert_ne!(all & FAST_FP, 0);
+    }
+    // VODKA's numeric bits, as VODKA numbers them.
+    assert_eq!(parse_shader_opt(Some("0x100")), FAST_MUL_LEGACY);
+    assert_eq!(parse_shader_opt(Some("256")), FAST_MUL_LEGACY);
+    assert_eq!(parse_shader_opt(Some("0x200")), FAST_FP);
+    assert_eq!(parse_shader_opt(Some("512")), FAST_FP);
+    assert_eq!(parse_shader_opt(Some("255")) & FAST_MUL_LEGACY, 0);
+    assert_eq!(parse_shader_opt(Some("511")) & FAST_FP, 0);
+    assert_eq!(parse_shader_opt(Some("0x3fff")), VODKA);
 }
 
 /// `LARP_SHADER_LOOP_LIMIT`'s value; the default when it is unset,

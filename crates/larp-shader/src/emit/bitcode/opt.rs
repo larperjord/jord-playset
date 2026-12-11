@@ -71,6 +71,29 @@ pub const MODULE: u32 = DEAD | FOLD | REUSE | FACTS | LOADS | FIXED;
 /// Every pass.
 pub const ALL: u32 = MODULE | FIRST;
 
+// VODKA's own passes (VODKA skuza-oss 8c65543, larpcity #3145 lineage, GPL-3.0), in
+// VODKA's numbering. None is in [`ALL`]: they run only when `LARP_SHADER_OPT` names them
+// (`vodka` names them all). When any is named, the module goes through VODKA's optimiser
+// (`super::vodka`) in place of this one, with every bit named (its DEAD .. FIXED are VODKA's
+// versions of these). Bits 256 and 512 are `emit::FAST_MUL_LEGACY` and `emit::FAST_FP`.
+/// Unsigned address bounds and integer cast chains.
+pub const INT_RANGE: u32 = 128;
+/// Native bitfield, float classification, register join, lane and quad idioms (also read
+/// by the lowering: native float classes, whole-quad marks).
+pub const IDIOMS: u32 = 1024;
+/// Eliminate redundant per-lane register selects by tracing guarded uses.
+pub const GUARDS: u32 = 2048;
+/// Coalesce contiguous raw SRV loads within a block/memory region and rewrite cooperative
+/// interval scans.
+pub const WIDE: u32 = 4096;
+/// Reuse raw SRV loads across blocks dominated by the original load, while every path
+/// preserves its memory.
+pub const DOM_LOADS: u32 = 8192;
+/// VODKA's own passes: any of them selects VODKA's optimiser.
+pub const VODKA_PASSES: u32 = INT_RANGE | IDIOMS | GUARDS | WIDE | DOM_LOADS;
+/// The passes over the module VODKA's optimiser knows.
+pub const VODKA_MODULE: u32 = MODULE | VODKA_PASSES;
+
 /// [`Module::heap_index_kinds`]: the index of a heap handle that is not marked non-uniform.
 const UNIFORM_INDEX: u8 = 1;
 /// [`Module::heap_index_kinds`]: the index of a heap handle marked non-uniform.

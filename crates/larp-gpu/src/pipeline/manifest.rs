@@ -480,6 +480,12 @@ fn translation_settings_for(float_bits: u32) -> [u8; 32] {
     hash.update(&float_bits.to_le_bytes());
     hash.update(&[u8::from(larp_shader::emit::host_nvidia())]);
     hash.update(&larp_shader::emit::shader_opt().to_le_bytes());
+    // As `build`: the host's widest wave, only when VODKA's optimiser runs (VODKA
+    // skuza-oss efcd2ae, larpcity #3145 lineage, GPL-3.0).
+    if larp_shader::emit::vodka_passes() {
+        hash.update(b"LARP_VODKA_MAX_WAVE=");
+        hash.update(&larp_shader::emit::host_max_wave().to_le_bytes());
+    }
     hash.update(&(larp_shader::SWITCHES.len() as u64).to_le_bytes());
     for name in larp_shader::SWITCHES {
         hash.update(&(name.len() as u64).to_le_bytes());
