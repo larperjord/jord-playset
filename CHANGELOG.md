@@ -16,6 +16,12 @@ larpcity and larp upstream. Only the parts that apply on AMD; VODKA itself is NV
   removed (SAS CNF launcher 1.4.2 by SASKOMANDO, larpcity #3362; `LARP_TURN_LIMIT=1` keeps the limit).
 - Crash and correctness fixes from larp upstream: #5466, #5473, #5488, #5490, #5504, #5522 (stale fog and
   cloud patches in open sky), and larpcity #3531 (water patch culling shader).
+- Makeup and other colour layers in mirrors and close-ups render right on AMD (larpcity #3260/#3261 by
+  SousaTrashBin).
+- DirectStorage requests keep their file open until they finish (larp #5461).
+- New F10 Display rows **Depth of field** and **Heat haze** (both on by default; take effect on the next start;
+  `LARP_DEPTH_OF_FIELD=0`, `LARP_HEAT_HAZE=0`). From VODKA, after Darner / TrustNo1 and VIda. The first start
+  after updating recompiles the shaders once.
 
 ## v1.0.1 (2026-12-10), on LarpCity v1.3.1-amd-rc.3
 
