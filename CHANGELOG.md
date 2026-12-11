@@ -3,7 +3,7 @@
 What changed in each Jord's Playset release. LarpCity's own changes are in its
 [releases](https://github.com/larpcity/larp/releases).
 
-## Unreleased, on LarpCity v1.3.1-amd-rc.3
+## v1.0.2 (2026-12-12), on LarpCity v1.3.1-amd-rc.3
 
 Ported from [VODKA](https://github.com/skuza-oss/vodka) (skuza, GPL-3.0), which carried most of them from
 larpcity and larp upstream. Only the parts that apply on AMD; VODKA itself is NVIDIA-only.
