@@ -1808,9 +1808,17 @@ pub(crate) fn kept_bytes() -> u64 {
     with_mips(|m| m.store.kept_bytes)
 }
 
-/// The store's look at the card's memory once a submission
-/// (`Host::mips_send`).
+/// The store's look at the card's memory, asked at each submission
+/// (`Host::mips_send`) but taken once a frame: [`Store::trim`] looks at the
+/// card only on a frame's first call, and every keep trims to the limit
+/// itself, so a later submission in the same frame skips the `MIPS` lock
+/// (VODKA 0208882 perf, GPL-3.0).
 pub(crate) fn submission() {
+    static LAST_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
+    let frame = crate::frame::current();
+    if LAST_FRAME.load(Relaxed) == frame || LAST_FRAME.swap(frame, Relaxed) == frame {
+        return;
+    }
     with_mips(|m| m.store.trim());
 }
 

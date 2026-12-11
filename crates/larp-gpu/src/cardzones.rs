@@ -121,10 +121,21 @@ pub(crate) const START: &str = "list start, before a draw or dispatch";
 pub(crate) const AFTER_UPSCALER: &str = "the title's work behind its upscaler dispatch";
 
 /// Whether the card's time is summed by what ran (`LARP_CARD_TIMES`
-/// set and not 0).
+/// set and not 0). Inlined: asked on the draw path through
+/// `crate::tablefill::add` (VODKA 2d1dc51 perf, GPL-3.0).
+#[inline]
 pub(crate) fn times() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("LARP_CARD_TIMES").is_ok_and(|value| !value.is_empty() && value != "0"))
+    if let Some(&on) = ON.get() {
+        return on;
+    }
+    times_init(&ON)
+}
+
+#[cold]
+#[inline(never)]
+fn times_init(on: &OnceLock<bool>) -> bool {
+    *on.get_or_init(|| std::env::var("LARP_CARD_TIMES").is_ok_and(|value| !value.is_empty() && value != "0"))
 }
 
 /// Whether lists take timestamps at all in this run.

@@ -200,10 +200,31 @@ pub fn arena_at(global: usize, failures: Option<usize>) {
 
 /// The title's arena object and its vtable entry at `slot`; `None` without one (not known for
 /// this build, none made yet, or after the device's end).
+///
+/// The entries asked for (+0x48, +0xC0) are kept with the arena they were read from: an
+/// arena at the same address is the same object or one of the same class, whose vtable is
+/// the same, so only the arena pointer is read again, not its vtable and entry (two reads
+/// through the kernel less per call; VODKA abd2817 perf, GPL-3.0).
 fn arena_entry(slot: u64) -> Option<(u64, u64)> {
+    /// Per kept slot (+0x48, +0xC0): the arena and its entry, both 0 until read.
+    static KEPT: std::sync::Mutex<[(u64, u64); 2]> = std::sync::Mutex::new([(0, 0); 2]);
+    let kept = match slot {
+        0x48 => Some(0),
+        0xC0 => Some(1),
+        _ => None,
+    };
     let global = ARENA.load(Ordering::Acquire) as u64;
     let arena = read::<u64>(global).filter(|&a| a != 0)?;
+    if let Some(k) = kept {
+        let (at, entry) = KEPT.lock().unwrap_or_else(|e| e.into_inner())[k];
+        if at == arena && entry != 0 {
+            return Some((arena, entry));
+        }
+    }
     let entry = read::<u64>(read::<u64>(arena)? + slot).filter(|&f| f != 0)?;
+    if let Some(k) = kept {
+        KEPT.lock().unwrap_or_else(|e| e.into_inner())[k] = (arena, entry);
+    }
     Some((arena, entry))
 }
 

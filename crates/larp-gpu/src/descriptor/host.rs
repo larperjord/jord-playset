@@ -85,6 +85,14 @@ pub(crate) struct HostHeap {
     stripes: Stripes,
     made_locks: Box<[MadeStripe]>,
     made: Box<[std::sync::atomic::AtomicU64]>,
+    /// Per slot, the key in `made` once the making from it has finished
+    /// (descriptor written and `kept` set), for draws that find the slot
+    /// already made from the record without taking the stripe's lock
+    /// ([`HostHeap::make_from`]). Always 0 or equal to `made`: set to 0
+    /// under the stripe's lock before every change of `made`, stored
+    /// (`Release`) only at the end of a making (VODKA 43d60e8 perf,
+    /// GPL-3.0).
+    made_ready: Box<[std::sync::atomic::AtomicU64]>,
     /// Per-slot null descriptor kind (protected by the same stripe)
     /// so repeated `By::Write` buffer views skip redundant `null_for` driver calls.
     null_kind: Box<[std::sync::atomic::AtomicU8]>,
@@ -547,6 +555,9 @@ impl HostHeap {
             made_locks: (0..stripes.len()).map(|_| MadeStripe(Mutex::new(()))).collect(),
             stripes,
             made: (0..count as usize)
+                .map(|_| std::sync::atomic::AtomicU64::new(0))
+                .collect(),
+            made_ready: (0..count as usize)
                 .map(|_| std::sync::atomic::AtomicU64::new(0))
                 .collect(),
             null_kind: (0..count as usize)
@@ -1256,6 +1267,9 @@ impl HostHeap {
         let Some(slot) = self.made.get(index as usize) else {
             return;
         };
+        if let Some(ready) = self.made_ready.get(index as usize) {
+            ready.store(0, std::sync::atomic::Ordering::Release);
+        }
         let key = slot.swap(0, std::sync::atomic::Ordering::Relaxed);
         if key == 0 {
             return;
@@ -1701,6 +1715,29 @@ impl HostHeap {
             }
             return None;
         }
+        // A draw that finds the slot already made from the record the title
+        // has now does nothing below but return the view (`!again` and
+        // `prev_made == key`, for a draw: no registry question, no making).
+        // That is answered here without the stripe's lock when
+        // `made_ready` holds the record's key: it is cleared under the lock
+        // before every change of `made` and published (`Release`) only once
+        // a making has finished, so a match means the slot is made from
+        // this record, as the locked path would find it at this moment. The
+        // record is read under its own seqlock (`super::read_record`)
+        // (VODKA 43d60e8 perf, GPL-3.0).
+        #[cfg(not(feature = "diagnostics"))]
+        if for_draw && !again {
+            let [tag, i, generation] = super::read_record::<3>(handle);
+            if tag == VIEW_TAG {
+                let key = u64::from(generation) << 32 | u64::from(i);
+                if key != 0
+                    && self.made_ready[index as usize].load(std::sync::atomic::Ordering::Acquire) == key
+                    && let Some(view) = view_at(i, generation)
+                {
+                    return Some(view);
+                }
+            }
+        }
         let stripe = &self.made_locks[self.stripes.at(index)].0;
         #[cfg(not(feature = "diagnostics"))]
         let _made_guard = stripe.lock().unwrap_or_else(|e| e.into_inner());
@@ -1811,6 +1848,7 @@ impl HostHeap {
                         });
                     }
                 }
+                self.made_ready[index as usize].store(0, std::sync::atomic::Ordering::Release);
                 self.made[index as usize].store(0, std::sync::atomic::Ordering::Relaxed);
                 self.null_kind[index as usize].store(
                     if self.sampler { NULL_KIND_OTHER } else { NULL_KIND_DEFAULT_SRV },
@@ -1853,6 +1891,7 @@ impl HostHeap {
                         // texture now; the making that ends the hold makes
                         // it ([`REMADE_AWAY`]).
                         if again && prev_made == key {
+                            self.made_ready[index as usize].store(0, std::sync::atomic::Ordering::Release);
                             self.made[index as usize].store(REMADE_AWAY, std::sync::atomic::Ordering::Relaxed);
                             #[cfg(feature = "diagnostics")]
                             super::RECORDS[super::REMADE_KEPT].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1913,6 +1952,7 @@ impl HostHeap {
                 }
             }
             let later = !for_draw && (view.is_buffer() || waiting.is_some());
+            self.made_ready[index as usize].store(0, std::sync::atomic::Ordering::Release);
             self.made[index as usize].store(if later { 0 } else { key }, std::sync::atomic::Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
             let _making = for_draw.then(|| {
@@ -1948,6 +1988,7 @@ impl HostHeap {
                     // the same words, makes it. (Or the texture could not
                     // be shown.) It shows nothing of the registry.
                     (None, _) => {
+                        self.made_ready[index as usize].store(0, std::sync::atomic::Ordering::Release);
                         self.made[index as usize].store(0, std::sync::atomic::Ordering::Relaxed);
                         crate::texevents::unshown(handle);
                     }
@@ -1994,6 +2035,13 @@ impl HostHeap {
             self.set_null_why(index, Some(crate::nullviews::last()).filter(|&w| w != crate::nullviews::NOT_FILLED).unwrap_or(0));
             if !skip_keep_none {
                 self.keep(index, kept.flatten());
+            }
+            // The making has finished: a draw may now find the slot made
+            // without the lock (`made_ready`). A slot left null or for
+            // later (0) is not published.
+            let published = self.made[index as usize].load(std::sync::atomic::Ordering::Relaxed);
+            if published != 0 && published != REMADE_AWAY {
+                self.made_ready[index as usize].store(published, std::sync::atomic::Ordering::Release);
             }
         }
         Some(view)
