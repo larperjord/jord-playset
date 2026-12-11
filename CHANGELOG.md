@@ -3,6 +3,13 @@
 What changed in each Jord's Playset release. LarpCity's own changes are in its
 [releases](https://github.com/larpcity/larp/releases).
 
+## Unreleased
+
+Starting settings (new installs only; an existing `settings.ini` is never changed):
+- Sharper distance: upscaler sharpening 0.3 → 0.6, tree and imposter quality ultra, object detail distance 1.5,
+  texture distance (distant) 4, texture upgrades a frame 20, texture level bias -0.5. Costs some frames and card
+  memory; see the guide's starting settings table to dial it back.
+
 ## v1.0.1 (2026-12-10), on LarpCity v1.3.1-amd-rc.3
 
 - PlayStation touchpad: map pan and pinch only by default (`LARP_DS_TOUCHPAD=map`), no accidental d-pad swipes while playing. A press still opens the map.

@@ -24,7 +24,8 @@ is tuned for how the game feels and looks while you play.
 
 **My PC (every release is played on it):** AMD Radeon **RX 9070 XT** 16 GB · AMD **Ryzen 7 7800X3D** · **32 GB**
 RAM · Windows 11 · 2560x1440. On it: around **35 fps average** with **0.1% lows around 24-28 fps**, steady over
-several hour-long story sessions, with these settings. The starting settings and every number here are
+several hour-long story sessions, with the v1.0.1 settings (the sharper-distance settings added since cost some
+frames; not measured over a full session yet). The starting settings and every number here are
 for this PC. On other hardware, see [Test system](#test-system) and the [guide](docs/playset.md).
 
 **This repository contains no game files, code or assets.** You need your own copy of the game. This project

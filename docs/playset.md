@@ -34,7 +34,8 @@ On top of that, the playset turns on a set of switches by default (`bin\playset.
 way I play it without anyone having to look up switches.
 
 **Performance on my PC:** around 35 fps average, with 0.1% lows around 24-28 fps, over several hour-long
-story sessions. That's at 2560x1440 with FSR Ultra quality and the other [starting settings](#6-starting-f10-settings),
+story sessions. That's at 2560x1440 with FSR Ultra quality and the v1.0.1 [starting settings](#6-starting-f10-settings)
+(the sharper-distance rows added since cost some frames; not measured over a full session yet),
 on an RX 9070 XT with a Ryzen 7 7800X3D and 32 GB (the [test system](../README.md#test-system)). Your numbers depend on your card, CPU and settings.
 
 It's made and tested on **AMD Radeon** (RX 9070 XT, Ryzen 7 7800X3D, 32 GB, Windows 11; the full [test system](../README.md#test-system)). The playset's own code also runs on other
@@ -244,7 +245,7 @@ A new install starts with the settings I play with. On the first start, when the
 |---|---|---|
 | Picture → Upscaler | FSR | FSR 4 on RDNA 4, FSR 3.1 otherwise: sharper than the game's own two-thirds upscale. |
 | Picture → Upscaler mode | Ultra quality (0.77) | Close to native sharpness for a small cost. Quality (0.667) for more frames. |
-| Picture → Upscaler sharpening | 0.3 | Light sharpening, no halos. |
+| Picture → Upscaler sharpening | 0.6 | Takes back most of the softness FSR leaves on distant trees. Lower it if edges get halos. |
 | Picture → Frame-rate cap | 60 | The game's own frame rate. Frame generation doubles what you see. |
 | Frames → Frame generator | FSR | AMD's frame generation, through AMD's swap chain (`LARP_FSR_FG_PROXY=1`). |
 | Frames → Frame generation | 2x | One generated frame per real frame. |
@@ -252,6 +253,12 @@ A new install starts with the settings I play with. On the first start, when the
 | Vignette | off | No darkened screen corners. |
 | HUD → Minimap zoom | 3x | The minimap shows much more of the map around you, so you see turns and areas coming. |
 | HUD → Minimap zoom, expanded | 3x | The same for the zoomed-out minimap (D-pad Down). |
+| Quality → Tree quality | ultra | Fuller trees. |
+| Quality → Imposter quality | ultra | Sharper stand-ins for far-away trees and buildings. |
+| Textures → Object detail distance | 1.5 | High-detail trees and objects farther out, so the line where they switch is farther away and less visible. 2 pushes it further for more card memory and frames. |
+| Textures → Texture distance, distant | 4 | Sharper textures on distant models. 8 is sharper still, but costs the most card memory. |
+| Textures → Texture upgrades a frame | 20 | Sharp textures arrive sooner, less pop-in. |
+| Textures → Texture level bias | -0.5 | Finer texture levels farther out: distant leaves stay leaves. If distant foliage shimmers, set it to 0. |
 | Display mode | borderless | Alt-tab without a mode switch. |
 | DualSense triggers | on | Adaptive triggers on a DualSense (USB or Bluetooth). |
 
@@ -260,9 +267,9 @@ A new install starts with the settings I play with. On the first start, when the
 - **Resolution:** set it to your screen's in F10 (I play at 2560x1440). It applies at the next start.
 - **HDR:** only if your screen does HDR: `LARP_HDR=1` in `user.env`.
 - **Button prompts:** LarpCity's launcher picks them from the controller you use.
-- **Graphics quality options** (shadows, distances and so on) stay at the game's own console values. On 16 GB
-  cards, don't set them all to the highest at once: the card runs out of memory (about 16.5 GB wanted against
-  a 14 GB budget) and the game crashes.
+- **Other graphics quality options** (shadows, reflections and so on) stay at the game's own console values. On
+  16 GB cards, don't set them all to the highest at once: the card runs out of memory (about 16.5 GB wanted
+  against a 14 GB budget) and the game crashes.
 
 Because the playset brings its own starting settings, LarpCity's "recommended settings for this PC" prompt
 (which only appears on a fresh `settings.ini`) doesn't appear on a playset install.
