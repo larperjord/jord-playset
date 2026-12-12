@@ -51,7 +51,9 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 22] = [
+const RUNTIME_ONLY: [&str; 23] = [
+    // Whether streamed geometry is committed whole (`sparse`): buffers' memory, no pipeline.
+    "LARP_GEOMETRY_WHOLE",
     // Which queue the title's compute work goes to (harp's async compute,
     // apps/larp/src/subrender.rs): the pipelines are the same either way.
     "LARP_ASYNC_COMPUTE",

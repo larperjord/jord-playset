@@ -300,6 +300,13 @@ fn span_chunks(width: u64, chunk: u64, at: u64, len: u64) -> Option<(u32, u32)> 
 /// tile-mapped buffers.
 const GEOMETRY_WHOLE_VRAM: u64 = 14 << 30;
 
+/// `LARP_GEOMETRY_WHOLE=0` keeps streamed geometry tile-mapped on every card (as before
+/// #5499), for an A/B of the card memory it costs; anything else, or unset, allows it.
+fn geometry_whole_allowed() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !matches!(std::env::var("LARP_GEOMETRY_WHOLE").ok().as_deref().map(str::trim), Some("0" | "off")))
+}
+
 /// Whether an adapter with `dedicated_vram` bytes has enough dedicated VRAM to
 /// commit streamed geometry buffers whole instead of tile-mapping them.
 #[inline]
@@ -319,7 +326,7 @@ impl Sparse {
         // the graphics queue stalls the copy queue (`Host::copies_behind_tiles`),
         // causing streaming hitches; `pieces` commits a DEFAULT VRAM buffer
         // whole when `None` is returned (zero system RAM commit).
-        if class == Class::Geometry {
+        if class == Class::Geometry && geometry_whole_allowed() {
             let vram = host.adapter_memory();
             if geometry_whole_fits(vram) {
                 static SAID: std::sync::Once = std::sync::Once::new();
