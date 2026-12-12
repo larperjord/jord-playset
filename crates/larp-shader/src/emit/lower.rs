@@ -2794,6 +2794,21 @@ pub fn bvh_fences_enabled() -> bool {
     }
 }
 
+/// Whether `LARP_MESH_WAVE32=1` (opt-in, default off) asks mesh shaders to declare SM 6.6
+/// `[WaveSize(32)]` (larpcity/Sousa `LARP_MESH_WAVE32`, SousaTrashBin/larp b1ff40c7).
+///
+/// On RDNA 4, `amdxc64` compiles unannotated mesh shaders as Wave64, leaving high-LDS /
+/// high-VGPR mesh pipelines at 3-4/16 waves/SIMD; declaring `[WaveSize(32)]` natively in
+/// DXIL raises their occupancy without Radeon Developer Panel Driver Experiments.
+fn mesh_wave32() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("LARP_MESH_WAVE32").is_ok_and(|v| {
+            matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes")
+        })
+    })
+}
+
 /// Whether pixel-shader `heap_handle` calls without `NonUniformResourceIndex`
 /// scalarize non-constant indices with `dx.op.waveReadLaneFirst.i32` before
 /// the view/sampler heap clamp: on by default on Windows AMD GPUs
@@ -3640,6 +3655,11 @@ impl<'a> Lower<'a> {
         }
         let mut no_barrier = HashSet::new();
         if let StageIo::Ms(ms) = &x.native.io {
+            // Only a console wave32 mesh shader (SousaTrashBin/larp 88e9c58e): a wave64 one
+            // keeps the host's choice.
+            if mesh_wave32() && !x.native.wave64 {
+                s.wave_size = Some(32);
+            }
             s.prims = x.prims.clone();
             s.threads = Some([ms.threads, 1, 1]);
             s.lds_dwords = ms.lds_bytes.div_ceil(4);
