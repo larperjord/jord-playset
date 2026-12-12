@@ -6064,6 +6064,27 @@ impl<'a> Lower<'a> {
     /// zero; a NaN keeps the top of its payload, quieted (as RDNA2 converts).
     fn f16_bits(&mut self, f: V, rtz: bool) -> V {
         let c = self.cur;
+        // Native halves (`LARP_NATIVE_F16`, opt-in; luannzin/port-gellhorn 9f10630, GPL-3.0):
+        // `fptrunc` rounds to nearest even, as the bit arithmetic below does. Ahead of
+        // `FAST_FP`'s conversion: with both on, this one is the rounding the console has.
+        if super::native_16bit() {
+            let (h, i16t, i32t, f32t) = (self.s.m.half(), self.s.m.int(16), self.s.t.i32, self.s.t.f32);
+            let f = if self.s.m.type_of(f) == f32t { f } else { self.as_float(f) };
+            let h = self.s.m.cast(c, Cast::FpTrunc, f, h);
+            let bits = self.s.m.cast(c, Cast::Bitcast, h, i16t);
+            let bits = self.s.m.cast(c, Cast::ZExt, bits, i32t);
+            if !rtz {
+                return bits;
+            }
+            // Toward zero: one step down in magnitude where nearest even went past `f` (an
+            // overflow to infinity included: the largest half then, as below). Ordered, so a
+            // NaN stays as it is.
+            let back = self.s.op(c, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[bits]);
+            let (back, whole) = (self.unary(6, back), self.unary(6, f));
+            let past = self.s.m.cmp(c, pred::OGT, back, whole);
+            let past = self.s.m.cast(c, Cast::ZExt, past, i32t);
+            return self.s.m.bin(c, Bin::Sub, bits, past);
+        }
         if self.fast_fp() {
             // `FAST_FP` (VODKA skuza-oss 8c65543, larpcity #3145 lineage, GPL-3.0): the
             // host's own conversion (`legacyF32ToF16`), rounded as the host likes.
@@ -12541,6 +12562,99 @@ impl<'a> Lower<'a> {
         Ok(f)
     }
 
+    /// Whether halves' arithmetic is computed as halves (`LARP_NATIVE_F16`, level 2): only
+    /// where MODE rounds them to nearest even, as the host's half operations do.
+    fn native_math16(&self) -> bool {
+        super::native_16bit_level() >= 2 && self.mode16 != Some(3)
+    }
+
+    /// The low 16 bits of `x` (an i32) as a half.
+    fn half_of(&mut self, x: V) -> V {
+        let (i16t, h) = (self.s.m.int(16), self.s.m.half());
+        let x = self.s.m.cast(self.cur, Cast::Trunc, x, i16t);
+        self.s.m.cast(self.cur, Cast::Bitcast, x, h)
+    }
+
+    /// A half's bits in the low 16 bits of an i32, the high ones zero.
+    fn half_bits(&mut self, h: V) -> V {
+        let i16t = self.s.m.int(16);
+        let x = self.s.m.cast(self.cur, Cast::Bitcast, h, i16t);
+        self.s.m.cast(self.cur, Cast::ZExt, x, self.s.t.i32)
+    }
+
+    /// DXIL's unary operation `op` on a half (FAbs 6, Saturate 7).
+    fn unary16(&mut self, op: u32, x: V) -> V {
+        let h = self.s.m.half();
+        self.s.op(self.cur, "unary.f16", Attr::ReadNone, h, op, &[x])
+    }
+
+    /// `a * b + c` in halves (DXIL's FMad, as [`Self::fmad`] is in f32).
+    fn fmad16(&mut self, a: V, b: V, c: V) -> V {
+        let h = self.s.m.half();
+        self.s.op(self.cur, "tertiary.f16", Attr::ReadNone, h, 46, &[a, b, c])
+    }
+
+    /// `-x` for a half.
+    fn neg16(&mut self, x: V) -> V {
+        let z = self.s.m.f16(0x8000);
+        self.s.m.bin(self.cur, Bin::Sub, z, x)
+    }
+
+    /// An f16 source as a half, with its abs/neg modifiers ([`Self::half_fsrc`] as halves).
+    fn half_hsrc(&mut self, inst: &Inst, k: usize) -> Result<V, Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        let h = self.half_src(inst, k)?;
+        let mut x = self.half_of(h);
+        if v.abs >> k & 1 != 0 {
+            x = self.unary16(6, x);
+        }
+        if v.neg >> k & 1 != 0 {
+            x = self.neg16(x);
+        }
+        Ok(x)
+    }
+
+    /// [`Self::valu16_op`]'s sums, differences, products and multiply-adds of halves,
+    /// computed as halves (`LARP_NATIVE_F16`, level 2): each rounds once to nearest even, as
+    /// the f32 path's one narrowing does.
+    fn valu16_native(&mut self, inst: &Inst, name: &str, guard: Option<V>) -> Result<(), Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        let c = self.cur;
+        let (a, b) = (self.half_hsrc(inst, 0)?, self.half_hsrc(inst, 1)?);
+        let r = match name {
+            "v_add_f16" => self.s.m.bin(c, Bin::Add, a, b),
+            "v_sub_f16" => self.s.m.bin(c, Bin::Sub, a, b),
+            "v_subrev_f16" => self.s.m.bin(c, Bin::Sub, b, a),
+            "v_mul_f16" => self.s.m.bin(c, Bin::Mul, a, b),
+            "v_fmac_f16" | "v_mac_f16" => {
+                // The accumulator is the destination's half that is written.
+                let Some(Operand::Vector { reg, .. }) = v.dst else {
+                    return Err("an accumulator");
+                };
+                let x = self.i32_of(inst.read(Reg::V(reg)).ok_or("an accumulator")?)?;
+                let x = if v.opsel >> 3 & 1 != 0 {
+                    let k16 = self.s.m.i32(16);
+                    self.s.m.bin(c, Bin::LShr, x, k16)
+                } else {
+                    x
+                };
+                let acc = self.half_of(x);
+                self.fmad16(a, b, acc)
+            }
+            _ => {
+                let acc = self.half_hsrc(inst, 2)?;
+                self.fmad16(a, b, acc)
+            }
+        };
+        let r = if v.clamp { self.unary16(7, r) } else { r };
+        let bits = self.half_bits(r);
+        self.write_half(inst, bits, guard)
+    }
+
     /// Writes a 16-bit result (low bits of `x`) into the destination's low
     /// half, or its high half with op_sel bit 3 (or an SDWA WORD_1 select);
     /// the other half is kept (GFX10).
@@ -12686,6 +12800,17 @@ impl<'a> Lower<'a> {
         if name == "v_cvt_f16_f32" {
             let f = self.fsrc(inst, 0)?;
             return float_result(self, f);
+        }
+        // Sums, differences, products and multiply-adds as halves (`LARP_NATIVE_F16`, level
+        // 2); the maximum, minimum and median keep the f32 path (the order of -0 and +0).
+        if v.omod == 0
+            && matches!(
+                name,
+                "v_add_f16" | "v_sub_f16" | "v_subrev_f16" | "v_mul_f16" | "v_fma_f16" | "v_fmac_f16" | "v_mad_f16" | "v_mac_f16"
+            )
+            && self.native_math16()
+        {
+            return self.valu16_native(inst, name, guard);
         }
         if float2.contains(&name) {
             let (a, b) = (self.half_fsrc(inst, 0)?, self.half_fsrc(inst, 1)?);
@@ -12979,8 +13104,32 @@ impl<'a> Lower<'a> {
         }
         let c = self.cur;
         let f32t = self.s.t.f32;
+        // Sums, products and multiply-adds as halves (`LARP_NATIVE_F16`, level 2), as
+        // [`Self::valu16_native`]; the maximum and minimum keep the f32 path's zero order.
+        let native = matches!(op, "add_f16" | "mul_f16" | "fma_f16") && self.native_math16();
         let mut halves = Vec::new();
         for high in [false, true] {
+            if native {
+                let mut xs = Vec::new();
+                for k in 0..n {
+                    let h = self.packed_src(inst, k, high, true)?;
+                    let mut x = self.half_of(h);
+                    if (if high { v.neg_hi } else { v.neg }) >> k & 1 != 0 {
+                        x = self.neg16(x);
+                    }
+                    xs.push(x);
+                }
+                let mut r = match op {
+                    "add_f16" => self.s.m.bin(c, Bin::Add, xs[0], xs[1]),
+                    "mul_f16" => self.s.m.bin(c, Bin::Mul, xs[0], xs[1]),
+                    _ => self.fmad16(xs[0], xs[1], xs[2]),
+                };
+                if v.clamp {
+                    r = self.unary16(7, r);
+                }
+                halves.push(self.half_bits(r));
+                continue;
+            }
             let mut xs = Vec::new();
             for k in 0..n {
                 let h = self.packed_src(inst, k, high, float)?;
@@ -17651,6 +17800,137 @@ mod int_image_load_tests {
         let both = emit_interp_f16_ps(8, true, 0);
         assert_eq!(dxil_calls(&both), dxil_calls(&plain) + 1);
         assert!(!dxil_int_constants(&both).contains(&0xFFFF_0000));
+    }
+
+    /// The program of `body` (between the image load and the store of `v0`) lowered with
+    /// `LARP_NATIVE_F16`'s level `level` on this thread (`None`: as the environment says), and
+    /// FAST_FP on or off.
+    fn emit_native16(level: Option<u8>, fast_fp: bool, body: &[u32]) -> Vec<u8> {
+        crate::emit::shader::TEST_NATIVE16.set(level);
+        let passes = if fast_fp { crate::emit::shader_opt() | crate::emit::FAST_FP } else { crate::emit::shader_opt() };
+        let dxil = crate::emit::with_shader_opt(passes, || emit_image_load_cs_with(image_load_2d(5, 1, 16, 1), body));
+        crate::emit::shader::TEST_NATIVE16.set(None);
+        dxil
+    }
+
+    fn vop3p(op: u16, vdst: u8, src0: u16, src1: u16, src2: u16) -> [u32; 2] {
+        let mut w = vop3(op, vdst, src0, src1, src2);
+        w[0] = w[0] & !(0x3F << 26) | 0x33 << 26;
+        w
+    }
+
+    /// Whether the module has a record `code` in block `blk`, and whose operands satisfy `ok`.
+    fn dxil_has(dxil: &[u8], blk: u64, code: u64, ok: impl Fn(&[u64]) -> bool) -> bool {
+        let mut found = false;
+        dxil_records(dxil, |b, c, ops| found |= b == Some(blk) && c == code && ok(ops));
+        found
+    }
+
+    /// The module's data layout.
+    fn dxil_layout(dxil: &[u8]) -> String {
+        let mut layout = String::new();
+        dxil_records(dxil, |b, c, ops| {
+            if b == Some(8) && c == 3 {
+                layout = ops.iter().map(|&c| c as u8 as char).collect();
+            }
+        });
+        layout
+    }
+
+    /// A half type (TYPE_BLOCK `HALF`).
+    fn dxil_has_half(dxil: &[u8]) -> bool {
+        dxil_has(dxil, 17, 10, |_| true)
+    }
+
+    /// An `fptrunc` (FUNCTION_BLOCK `INST_CAST`, cast opcode 7).
+    fn dxil_has_fptrunc(dxil: &[u8]) -> bool {
+        dxil_has(dxil, 12, 3, |ops| ops.get(2) == Some(&7))
+    }
+
+    // v_add_f16 v0, v1, v2; v_fma_f16 v0, v0, v2, v3; v_pk_add_f16 v0, v1, v2; v_cvt_f16_f32 v0, v1
+    fn half_programs() -> [Vec<u32>; 4] {
+        let [fma, pk] = [vop3(0x34b, 0, 256, 258, 259), vop3p(0x00f, 0, 257, 258, 0)];
+        [
+            vec![vop2(0x32, 0, 2, 256 + 1)],
+            fma.to_vec(),
+            pk.to_vec(),
+            vec![vop1(0x00a, 0, 256 + 1)],
+        ]
+    }
+
+    #[test]
+    fn native_f16_off_is_the_translation_there_always_was() {
+        // Unset (the default) and 0 are one translation, with no half type, flag or layout.
+        for body in half_programs() {
+            let default = emit_native16(None, false, &body);
+            let off = emit_native16(Some(0), false, &body);
+            assert_eq!(default, off);
+            assert!(!dxil_has_half(&default) && !dxil_has_fptrunc(&default));
+            assert_eq!(dxil_layout(&default), "e-m:e-p:32:32-i1:32-i8:32-i16:32-i32:32-i64:64-f16:32-f32:32-f64:64-n8:16:32:64");
+            // Where FAST_FP narrows by the host's conversion, it still does.
+            let fast = emit_native16(Some(0), true, &body);
+            assert!(!dxil_has_half(&fast));
+        }
+        let names = dxil_names(&emit_native16(Some(0), false, &half_programs()[0]));
+        assert!(names.iter().any(|n| n == "dx.op.legacyF16ToF32"), "{names:?}");
+        assert!(!names.iter().any(|n| n.ends_with(".f16")), "{names:?}");
+    }
+
+    #[test]
+    fn native_f16_narrowing_is_one_fptrunc() {
+        // v_cvt_f16_f32: about forty integer instructions off, one conversion on (level 1 and 2).
+        let body = &half_programs()[3];
+        let off = emit_native16(Some(0), false, body);
+        for level in [1, 2] {
+            let on = emit_native16(Some(level), false, body);
+            assert!(dxil_has_half(&on) && dxil_has_fptrunc(&on), "level {level}");
+            assert!(dxil_layout(&on).contains("f16:16") && dxil_layout(&on).contains("i16:16"));
+            assert!(dxil_ands(&on) < dxil_ands(&off), "{} against {}", dxil_ands(&on), dxil_ands(&off));
+            assert!(dxil_calls(&on) <= dxil_calls(&off));
+        }
+        // FAST_FP's host conversion (`legacyF32ToF16`) comes after the native one.
+        let fast = emit_native16(Some(1), true, body);
+        assert!(dxil_has_fptrunc(&fast));
+        assert!(!dxil_names(&fast).iter().any(|n| n == "dx.op.legacyF32ToF16"));
+        let fast_off = emit_native16(Some(0), true, body);
+        assert!(dxil_names(&fast_off).iter().any(|n| n == "dx.op.legacyF32ToF16"));
+    }
+
+    #[test]
+    fn native_f16_modules_pass_the_dxil_validator() {
+        // Where the Windows SDK's `dxil.dll` is (as the other validator tests): every half
+        // program at every level, with FAST_FP on and off, validates (the shader flags, the
+        // feature bit and the data layout of 16-bit types).
+        let Ok(mut v) = crate::emit::validator::Validator::load(crate::emit::validator::Validator::default_path().as_deref()) else {
+            eprintln!("no dxil.dll: validator test skipped");
+            return;
+        };
+        for body in half_programs() {
+            for (level, fast) in [(0, false), (1, false), (2, false), (1, true), (2, true)] {
+                let mut dxil = emit_native16(Some(level), fast, &body);
+                v.validate(&mut dxil).unwrap_or_else(|e| panic!("level {level}, fast {fast}: {e}"));
+            }
+        }
+    }
+
+    #[test]
+    fn native_f16_arithmetic_runs_as_halves_at_level_two_only() {
+        let programs = half_programs();
+        for body in &programs[..3] {
+            // Level 1 narrows natively but adds, multiplies and fuses through f32.
+            let narrow = emit_native16(Some(1), false, body);
+            assert!(!dxil_names(&narrow).iter().any(|n| n.ends_with(".f16")), "level 1");
+            assert!(dxil_has_fptrunc(&narrow));
+            // Level 2: half math, no widening of the sources, the module flagged as native.
+            let full = emit_native16(Some(2), false, body);
+            assert!(dxil_has_half(&full));
+            assert!(!dxil_has_fptrunc(&full), "no narrowing left: the sum is a half already");
+            assert!(!dxil_names(&full).iter().any(|n| n == "dx.op.legacyF16ToF32"));
+            assert!(dxil_layout(&full).contains("f16:16"));
+        }
+        // The fused form is DXIL's FMad on halves.
+        let full = emit_native16(Some(2), false, &programs[1]);
+        assert!(dxil_names(&full).iter().any(|n| n == "dx.op.tertiary.f16"), "{:?}", dxil_names(&full));
     }
 
     #[test]
