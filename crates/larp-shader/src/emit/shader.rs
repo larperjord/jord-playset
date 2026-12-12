@@ -232,6 +232,9 @@ pub(crate) mod flags {
     pub const WAVE_OPS: u64 = 1 << 19;
     pub const BARYCENTRICS: u64 = 1 << 22;
     pub const INT64: u64 = 1 << 20;
+    /// LowPrecisionPresent and UseNativeLowPrecision: 16-bit types as DXC's
+    /// `-enable-16bit-types` makes them (`LARP_NATIVE_F16`).
+    pub const NATIVE16: u64 = 1 << 5 | 1 << 23;
     pub const ATOMIC_TYPED64: u64 = 1 << 27;
     pub const ATOMIC_HEAP64: u64 = 1 << 32;
     /// Inline ray queries (`crate::emit::sites`).
@@ -276,6 +279,51 @@ pub(crate) struct Geometry {
 /// larger) hung its GPU (GPU-based validation: "descriptor heap index out of bounds"), and AMD
 /// RDNA3 took a page fault and removed the device.
 static VIEW_LIMIT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// How far translations use DXIL's native 16-bit types (`LARP_NATIVE_F16`, opt-in; ported
+/// from luannzin/port-gellhorn 9f10630, GPL-3.0), where the host runs them
+/// (`D3D12_OPTIONS4.Native16BitShaderOpsSupported`): 0 not at all (the default); 1
+/// (`LARP_NATIVE_F16=narrow`) for narrowing an f32 to a half (one `fptrunc` instead of about
+/// forty integer instructions on its bits); 2 (`LARP_NATIVE_F16=1`) also for the sums,
+/// differences, products and fused multiply-adds of halves, computed as halves instead of
+/// through f32. Rounding toward zero (MODE) and the maximum and minimum stay on the f32 path.
+static NATIVE16: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// What `LARP_NATIVE_F16` asks for (see [`NATIVE16`]): `0` unless set.
+fn native_16bit_wanted() -> u8 {
+    match std::env::var("LARP_NATIVE_F16").ok().as_deref().map(|v| v.trim().to_ascii_lowercase()) {
+        Some(v) if matches!(v.as_str(), "1" | "on" | "true" | "yes") => 2,
+        Some(v) if v == "narrow" => 1,
+        _ => 0,
+    }
+}
+
+/// See [`NATIVE16`]: `supported` is the host device's answer.
+pub fn set_native_16bit(supported: bool) {
+    let level = if supported { native_16bit_wanted() } else { 0 };
+    NATIVE16.store(level, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For tests on this thread: the level [`native_16bit_level`] gives, whatever the host
+    /// and the environment say.
+    pub(crate) static TEST_NATIVE16: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+}
+
+/// See [`NATIVE16`]: its level.
+pub fn native_16bit_level() -> u8 {
+    #[cfg(test)]
+    if let Some(level) = TEST_NATIVE16.get() {
+        return level;
+    }
+    NATIVE16.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// See [`NATIVE16`]: halves narrowed natively.
+pub fn native_16bit() -> bool {
+    native_16bit_level() >= 1
+}
 
 /// See [`VIEW_LIMIT`]: `null_slot` is the last slot of the host's view heap, kept null.
 pub fn set_view_heap_limit(null_slot: u32) {
@@ -914,6 +962,11 @@ impl Shader {
                 }
             }
         }
+        // Half-typed values (`LARP_NATIVE_F16`): the module says its 16-bit types are native.
+        if self.m.uses_half() {
+            self.flags |= flags::NATIVE16;
+            self.m.native16 = true;
+        }
         let mut resources = None;
         let mut bindings = Vec::new();
         let i32c = |s: &mut Self, v: u32| {
@@ -1263,6 +1316,9 @@ impl Shader {
         }
         if self.flags & flags::INT64 != 0 {
             features |= 0x8000;
+        }
+        if self.flags & flags::NATIVE16 != 0 {
+            features |= 0x4_0000;
         }
         if self.flags & flags::BARYCENTRICS != 0 {
             features |= 0x2_0000;
