@@ -51,7 +51,10 @@ const STALE: &str = "another build's, replaced at the next save";
 /// Variables of these names change nothing a blob's name follows from:
 /// runtime knobs, logging, stall and crash diagnostics, and this switch
 /// itself.
-const RUNTIME_ONLY: [&str; 21] = [
+const RUNTIME_ONLY: [&str; 22] = [
+    // Which queue the title's compute work goes to (harp's async compute,
+    // apps/larp/src/subrender.rs): the pipelines are the same either way.
+    "LARP_ASYNC_COMPUTE",
     // Sampler descriptors only: the title's root signatures hold no static samplers.
     "LARP_MIP_BIAS",
     // Static samplers it raises put a tag in their blobs' names (`samplers::places`).
