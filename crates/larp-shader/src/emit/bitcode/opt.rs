@@ -820,6 +820,12 @@ impl Module {
                 let (V::Const(x), V::Const(y)) = (a, b) else {
                     return None;
                 };
+                // (halves' bits are not an f32's: `LARP_NATIVE_F16` leaves them be)
+                if self.types[self.consts[x as usize].0.0 as usize] != TypeDef::Float
+                    || self.types[self.consts[y as usize].0.0 as usize] != TypeDef::Float
+                {
+                    return None;
+                }
                 let (Const::Float(x), Const::Float(y)) =
                     (&self.consts[x as usize].1, &self.consts[y as usize].1)
                 else {

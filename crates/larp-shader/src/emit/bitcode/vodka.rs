@@ -1147,6 +1147,10 @@ impl Module {
             return k.is_finite().then(|| k.abs().max(1e-30).log2().ceil());
         }
         let V::Inst(i) = v else { return None };
+        // A half overflows long before an f32's bound does (`LARP_NATIVE_F16`): no bound.
+        if self.types[self.insts[i as usize].ty.0 as usize] == TypeDef::Half {
+            return None;
+        }
         let depth = depth.checked_sub(1)?;
         let of = |v: V| self.bounded(v, depth);
         // (A power that overflows, or might with rounding, is no bound.)
@@ -2516,6 +2520,12 @@ impl Module {
                 let (V::Const(x), V::Const(y)) = (a, b) else {
                     return None;
                 };
+                // (halves' bits are not an f32's: `LARP_NATIVE_F16` leaves them be)
+                if self.types[self.consts[x as usize].0.0 as usize] != TypeDef::Float
+                    || self.types[self.consts[y as usize].0.0 as usize] != TypeDef::Float
+                {
+                    return None;
+                }
                 let (Const::Float(x), Const::Float(y)) =
                     (&self.consts[x as usize].1, &self.consts[y as usize].1)
                 else {

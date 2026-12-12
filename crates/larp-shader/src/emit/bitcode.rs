@@ -94,6 +94,8 @@ pub(crate) struct Ty(u32);
 enum TypeDef {
     Void,
     Int(u32),
+    /// A 16-bit float (DXIL's native low precision, `LARP_NATIVE_F16`; port-gellhorn).
+    Half,
     Float,
     Double,
     /// Pointee and address space.
@@ -173,6 +175,7 @@ pub(crate) enum Cast {
     FpToSi = 4,
     UiToFp = 5,
     SiToFp = 6,
+    FpTrunc = 7,
     Bitcast = 11,
 }
 
@@ -313,6 +316,8 @@ pub(crate) struct Module {
     allow_fmad_contract: bool,
     /// Pixel blocks where the lowerer proved the quad executes together (VODKA `IDIOMS`).
     whole_quad: HashSet<usize>,
+    /// The module uses 16-bit types natively: its data layout says so (DXC's `-enable-16bit-types`).
+    pub native16: bool,
 }
 
 impl Module {
@@ -370,6 +375,9 @@ impl Module {
     pub fn double(&mut self) -> Ty {
         self.ty(TypeDef::Double)
     }
+    pub fn half(&mut self) -> Ty {
+        self.ty(TypeDef::Half)
+    }
     pub fn ptr(&mut self, to: Ty) -> Ty {
         self.ty(TypeDef::Ptr(to, 0))
     }
@@ -420,6 +428,26 @@ impl Module {
         let t = self.float();
         self.constant(t, Const::Float(bits))
     }
+    /// A half constant from its 16 bits.
+    pub fn f16(&mut self, bits: u16) -> V {
+        let t = self.half();
+        self.constant(t, Const::Float(u32::from(bits)))
+    }
+    /// Whether `ty` is the 32-bit float: a [`Const::Float`] of any other type (a half) holds
+    /// bits that are not an f32's.
+    fn is_f32(&self, ty: Ty) -> bool {
+        self.types[ty.0 as usize] == TypeDef::Float
+    }
+    /// Whether an instruction the module keeps makes a half (`LARP_NATIVE_F16`): its shader
+    /// flags, feature bit and data layout then say 16-bit types are native.
+    pub(crate) fn uses_half(&self) -> bool {
+        self.blocks.iter().any(|blk| {
+            blk.phis
+                .iter()
+                .chain(&blk.body)
+                .any(|&i| self.types[self.insts[i as usize].ty.0 as usize] == TypeDef::Half)
+        })
+    }
     pub fn undef(&mut self, ty: Ty) -> V {
         self.constant(ty, Const::Undef)
     }
@@ -452,7 +480,7 @@ impl Module {
             match v {
                 V::Const(i) => {
                     return match self.consts[i as usize].1 {
-                        Const::Float(bits) => Some(f32::from_bits(bits)),
+                        Const::Float(bits) if self.is_f32(self.consts[i as usize].0) => Some(f32::from_bits(bits)),
                         Const::Int(bits)
                             if matches!(self.types[self.consts[i as usize].0.0 as usize], TypeDef::Int(32)) =>
                         {
@@ -474,7 +502,7 @@ impl Module {
     pub fn f32_value(&self, v: V) -> Option<f32> {
         match v {
             V::Const(i) => match self.consts[i as usize].1 {
-                Const::Float(bits) => Some(f32::from_bits(bits)),
+                Const::Float(bits) if self.is_f32(self.consts[i as usize].0) => Some(f32::from_bits(bits)),
                 _ => None,
             },
             _ => None,
@@ -500,7 +528,7 @@ impl Module {
         self.allow_fmad_contract = on;
     }
 
-    /// Whether `v` may hold a non-finite float (`±Inf` or `NaN`) from a direct
+    /// Whether `v` may hold a non-finite float (`Â±Inf` or `NaN`) from a direct
     /// non-finite-producing op (`fdiv`/`v_rcp_f32`, `log2`, `rsqrt`, `exp2`, or
     /// a non-finite constant), traced up to `depth` hops through selects, phis,
     /// bitcasts, negations, and `fabs` (VODKA skuza-oss f9586a2, the water foam fix).
@@ -565,7 +593,7 @@ impl Module {
     ///   in iterative simulations (`ShallowWaterSim`, `PS_InteractionFoam`).
     /// - Float `fdiv` (`v_rcp_f32`) and float binary ops directly consuming a
     ///   potentially non-finite operand (`fdiv`, `log2`, `rsqrt`, `exp2`) so
-    ///   expected `±Inf` values (e.g. `log2(0.0) * 0.25 -> exp2(-Inf) = 0.0`
+    ///   expected `Â±Inf` values (e.g. `log2(0.0) * 0.25 -> exp2(-Inf) = 0.0`
     ///   in `PS_FoamIntensity`, or `1.0 / 0.0` in `ShallowWaterSim`) are never
     ///   poisoned by LLVM `ninf`/`nnan`.
     pub(super) fn strict_fp_insts(&self) -> Vec<bool> {
@@ -1422,6 +1450,7 @@ impl Module {
         for t in &self.types {
             match t {
                 TypeDef::Void => w.record(2, &[]),
+                TypeDef::Half => w.record(10, &[]),
                 TypeDef::Float => w.record(3, &[]),
                 TypeDef::Double => w.record(4, &[]),
                 TypeDef::Int(b) => w.record(7, &[u64::from(*b)]),
@@ -1450,11 +1479,13 @@ impl Module {
         w.exit();
 
         w.record_bytes(2, &[], b"dxil-ms-dx");
-        w.record_bytes(
-            3,
-            &[],
-            b"e-m:e-p:32:32-i1:32-i8:32-i16:32-i32:32-i64:64-f16:32-f32:32-f64:64-n8:16:32:64",
-        );
+        // DXC's two layouts: 16-bit types native, or minimum precision.
+        let layout: &[u8] = if self.native16 {
+            b"e-m:e-p:32:32-i1:32-i8:8-i16:16-i32:32-i64:64-f16:16-f32:32-f64:64-n8:16:32:64"
+        } else {
+            b"e-m:e-p:32:32-i1:32-i8:32-i16:32-i32:32-i64:64-f16:32-f32:32-f64:64-n8:16:32:64"
+        };
+        w.record_bytes(3, &[], layout);
         let first_const = (self.globals.len() + self.funcs.len()) as u64;
         for g in &self.globals {
             // [type, address space << 2 | explicit type | constant, init id
@@ -1991,6 +2022,73 @@ mod tests {
             let expected: Vec<u8> = w_ref.words.iter().flat_map(|w| w.to_le_bytes()).collect();
             assert_eq!(got, expected);
         }
+    }
+
+    /// A function that adds two half constants and hands the sum to a call nothing removes
+    /// (`LARP_NATIVE_F16`).
+    fn half_sum_module() -> (Module, V) {
+        let mut m = Module::default();
+        let (void, h) = (m.void(), m.half());
+        let fty = m.func_ty(void, vec![]);
+        m.ptr(fty);
+        m.function("main", fty, None, true);
+        let sink_ty = m.func_ty(void, vec![h]);
+        m.ptr(sink_ty);
+        let sink = m.function("sink", sink_ty, Some(Attr::NoUnwind), false);
+        let entry = m.new_block();
+        let (one, two) = (m.f16(0x3C00), m.f16(0x4000));
+        let sum = m.bin(entry, Bin::Add, one, two);
+        let same = m.cmp(entry, pred::OEQ, one, one);
+        let pick = m.select(entry, same, sum, two);
+        m.call(entry, sink, vec![pick]);
+        m.terminate(entry, Term::Ret);
+        (m, sum)
+    }
+
+    #[test]
+    fn half_constants_are_no_f32_and_halves_survive_the_clean_up_passes() {
+        let (mut m, sum) = half_sum_module();
+        let V::Inst(sum_id) = sum else { unreachable!() };
+        // The 16 bits of 1.0 are not an f32's: no f32 value, however it is asked.
+        let Op::Bin(Bin::Add, one, _) = m.insts[sum_id as usize].op else { unreachable!() };
+        assert_eq!(m.f32_value(one), None);
+        assert_eq!(m.float_k(one), None);
+        assert!(m.uses_half());
+        // Neither optimiser folds, retypes or drops the half arithmetic.
+        let half = m.half();
+        m.optimise(opt::ALL);
+        assert!(m.blocks[0].body.contains(&sum_id), "the sum is kept by the optimiser");
+        assert_eq!(m.insts[sum_id as usize].ty, half);
+        let (mut v, vsum) = half_sum_module();
+        v.vk_optimise(opt::VODKA_MODULE);
+        let V::Inst(vid) = vsum else { unreachable!() };
+        assert!(v.blocks[0].body.contains(&vid), "the sum is kept by VODKA");
+        assert_eq!(v.insts[vid as usize].ty, half);
+        assert!(v.uses_half());
+        // A module without them does not say so.
+        let mut plain = Module::default();
+        let void = plain.void();
+        let fty = plain.func_ty(void, vec![]);
+        plain.ptr(fty);
+        plain.function("main", fty, None, true);
+        let entry = plain.new_block();
+        let k = plain.f32(1.0f32.to_bits());
+        plain.bin(entry, Bin::Add, k, k);
+        plain.terminate(entry, Term::Ret);
+        assert!(!plain.uses_half());
+        assert_eq!(plain.f32_value(k), Some(1.0));
+    }
+
+    #[test]
+    fn a_half_module_writes_its_types_and_layout() {
+        let (m, _) = half_sum_module();
+        let legacy = m.write();
+        let (mut n, _) = half_sum_module();
+        n.native16 = true;
+        let native = n.write();
+        assert!(legacy.starts_with(b"BC\xC0\xDE") && native.starts_with(b"BC\xC0\xDE"));
+        // The data layout differs (i8:8, i16:16, f16:16 as DXC writes it for 16-bit types).
+        assert_ne!(legacy, native);
     }
 
     #[test]
