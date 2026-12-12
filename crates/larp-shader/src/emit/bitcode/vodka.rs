@@ -676,11 +676,11 @@ impl Module {
                     changed |= self.vk_prune();
                     let reached = if passes & DEAD != 0 {
                         let effects = self.vk_effects();
-                        Some(self.drop_dead_insts(&effects))
+                        Some(self.vk_drop_dead_insts(&effects))
                     } else {
                         None
                     };
-                    changed |= self.simplify_cfg(reached);
+                    changed |= self.vk_simplify_cfg(reached);
                 }
                 if passes & WIDE != 0 {
                     changed |= self.coalesce_raw_loads();
@@ -4794,7 +4794,7 @@ impl Module {
     /// branches (`CondBr(_, t, t)` -> `Br(t)`), threading empty phi-free
     /// trampolines into phi-free targets, and coalescing single-predecessor
     /// unconditional chains (`a: Br(b)` into `a`) (`larpcity/larp#3758`).
-    fn simplify_cfg(&mut self, reached: Option<Vec<bool>>) -> bool {
+    fn vk_simplify_cfg(&mut self, reached: Option<Vec<bool>>) -> bool {
         let n = self.blocks.len();
         if n <= 1 {
             return false;
@@ -5184,12 +5184,12 @@ impl Module {
     /// blocks. Blocks no branch reaches are emptied (they are not written).
     fn vk_drop_dead(&mut self) {
         let effects = self.vk_effects();
-        self.drop_dead_insts(&effects);
+        self.vk_drop_dead_insts(&effects);
         self.vk_drop_unused_functions();
         self.vk_drop_unused_tables();
     }
 
-    fn drop_dead_insts(&mut self, effects: &[Effect]) -> Vec<bool> {
+    fn vk_drop_dead_insts(&mut self, effects: &[Effect]) -> Vec<bool> {
         let reached = self.vk_reached();
         let mut live = vec![false; self.insts.len()];
         let mut work: Vec<u32> = Vec::new();

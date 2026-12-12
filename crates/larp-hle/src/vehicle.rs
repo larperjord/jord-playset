@@ -16,8 +16,10 @@
 //!   [`seat`]'s `AircraftPilot` turns them on.
 //! - No vehicle camera auto-center (`controls.ini` `vehicle_auto_center = 0`,
 //!   or `LARP_VEHICLE_AUTO_CENTER=0`): the call to the follow camera's
-//!   auto-center update is hooked; while the player is in a vehicle the
-//!   camera is held where the player left it, its springs at rest.
+//!   auto-center update is hooked; while the player is in a vehicle and the
+//!   mouse (past a small dead zone) was the last to look around, the camera
+//!   is held where the player left it, its springs at rest. A pad's right
+//!   stick hands the camera back to the title's own auto-center.
 //!
 //! Ported (reduced) from Darner (`crates/darner-hle/src/mousehook.rs`,
 //! GPL-3.0, TrustNo1; the same upstream as `crate::mousehook`): the seat read from the
@@ -92,21 +94,59 @@ const VEH_SEAT_COMP_SLOT_OFF: usize = 0x77;
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static AC_AFTER: AtomicUsize = AtomicUsize::new(0);
 static AC_HOOKED: AtomicBool = AtomicBool::new(false);
+/// What `controls.ini` / the menu ask for now (live).
 static KEYBOARD_DRIVING: AtomicBool = AtomicBool::new(false);
+/// The image is build 1.0.2.1 and its base is known: the seat can be read.
+static BUILD_OK: AtomicBool = AtomicBool::new(false);
 static AUTO_CENTER_MODE: AtomicU8 = AtomicU8::new(AutoCenterMode::On as u8);
 static LAST_MOUSE_MOVE_US: AtomicU64 = AtomicU64::new(0);
+/// The last time a host pad's right stick looked around (0: never).
+static LAST_PAD_LOOK_US: AtomicU64 = AtomicU64::new(0);
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 fn now_us() -> u64 {
     START.elapsed().as_micros() as u64 + 1
 }
 
-/// Records live mouse motion for `vehicle_auto_center = auto` (1.5 s hold).
-pub fn note_mouse_motion() {
-    if AC_HOOKED.load(Ordering::Relaxed)
-        && AUTO_CENTER_MODE.load(Ordering::Relaxed) == AutoCenterMode::Auto as u8
-    {
-        LAST_MOUSE_MOVE_US.store(now_us(), Ordering::Relaxed);
+/// Raw mouse counts that make deliberate motion: single-count jitter
+/// (sensor noise, a bumped desk) must not hold the camera forever.
+const MOUSE_LOOK_DEAD_ZONE: u64 = 6;
+/// Motion further apart than this starts a new count.
+const MOUSE_LOOK_GAP_US: u64 = 100_000;
+static MOUSE_RUN_COUNTS: AtomicU64 = AtomicU64::new(0);
+static MOUSE_RUN_LAST_US: AtomicU64 = AtomicU64::new(0);
+
+/// Adds `counts` (`|dx| + |dy|` of a raw packet) at `now` to the current
+/// run of motion; whether the run has reached the dead zone.
+fn mouse_run_reaches_dead_zone(counts: u64, now: u64) -> bool {
+    let last = MOUSE_RUN_LAST_US.swap(now, Ordering::Relaxed);
+    let run = if now.saturating_sub(last) > MOUSE_LOOK_GAP_US {
+        MOUSE_RUN_COUNTS.store(counts, Ordering::Relaxed);
+        counts
+    } else {
+        MOUSE_RUN_COUNTS.fetch_add(counts, Ordering::Relaxed).saturating_add(counts)
+    };
+    run >= MOUSE_LOOK_DEAD_ZONE
+}
+
+/// Records live raw mouse motion: once past a small dead zone the mouse is
+/// the look device, for `vehicle_auto_center = 0` and `auto`.
+pub fn note_mouse_motion(dx: i32, dy: i32) {
+    if !AC_HOOKED.load(Ordering::Relaxed) {
+        return;
+    }
+    let now = now_us();
+    let counts = u64::from(dx.unsigned_abs()) + u64::from(dy.unsigned_abs());
+    if mouse_run_reaches_dead_zone(counts, now) {
+        LAST_MOUSE_MOVE_US.store(now, Ordering::Relaxed);
+    }
+}
+
+/// Records a host pad's right stick off its rest: the pad is then the look
+/// device, and the title's own auto-center comes back in every mode.
+pub fn note_pad_look() {
+    if AC_HOOKED.load(Ordering::Relaxed) {
+        LAST_PAD_LOOK_US.store(now_us(), Ordering::Relaxed);
     }
 }
 
@@ -115,19 +155,27 @@ pub fn auto_center_hook_active() -> bool {
     AC_HOOKED.load(Ordering::Relaxed)
 }
 
-fn should_bypass_auto_center_at(mode: AutoCenterMode, last_move_us: u64, now: u64) -> bool {
+/// `off` and `auto` are mouse features: they hold the camera only while the
+/// mouse, not a pad's right stick, was the last to look around.
+fn should_bypass_auto_center_at(mode: AutoCenterMode, last_move_us: u64, last_pad_us: u64, now: u64) -> bool {
+    let mouse_looks = last_move_us != 0 && last_move_us > last_pad_us;
     match mode {
-        AutoCenterMode::Off => true,
         AutoCenterMode::On => false,
+        AutoCenterMode::Off => mouse_looks,
         AutoCenterMode::Auto => {
-            last_move_us != 0 && now.saturating_sub(last_move_us) < AUTO_CENTER_IDLE_DELAY_US
+            mouse_looks && now.saturating_sub(last_move_us) < AUTO_CENTER_IDLE_DELAY_US
         }
     }
 }
 
 fn should_bypass_auto_center() -> bool {
     let mode = AutoCenterMode::from_u8(AUTO_CENTER_MODE.load(Ordering::Relaxed));
-    should_bypass_auto_center_at(mode, LAST_MOUSE_MOVE_US.load(Ordering::Relaxed), now_us())
+    should_bypass_auto_center_at(
+        mode,
+        LAST_MOUSE_MOVE_US.load(Ordering::Relaxed),
+        LAST_PAD_LOOK_US.load(Ordering::Relaxed),
+        now_us(),
+    )
 }
 
 /// Updates the live vehicle camera auto-center mode (used by `F10 -> Controls`).
@@ -187,7 +235,12 @@ fn ptr_ok_u16(at: u64) -> bool {
 
 /// Keyboard driving is on (and the build known).
 pub fn keyboard_driving() -> bool {
-    KEYBOARD_DRIVING.load(Ordering::Relaxed)
+    BUILD_OK.load(Ordering::Acquire) && KEYBOARD_DRIVING.load(Ordering::Relaxed)
+}
+
+/// Turns keyboard driving on or off live (`F10 -> Controls`); it works once the build is known.
+pub fn set_keyboard_driving(on: bool) {
+    KEYBOARD_DRIVING.store(on, Ordering::Relaxed);
 }
 
 /// Turns on what `controls.ini` / the environment ask for, if the image is
@@ -201,19 +254,20 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
     let hook_auto_center = ac_mode != AutoCenterMode::On || crate::mousehook::active();
     let weapon_read = mouse::weapon_read_wanted();
     let flight_keys = mouse::flight_keys_wanted();
-    if !driving && !hook_auto_center && !weapon_read && !flight_keys {
-        return;
-    }
     if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
-        tracing::warn!(
-            "vehicle controls: not for this build, keyboard driving and the auto-center switch stay off"
-        );
+        if driving || hook_auto_center || weapon_read || flight_keys {
+            tracing::warn!(
+                "vehicle controls: not for this build, keyboard driving and the auto-center switch stay off"
+            );
+        }
         return;
     }
+    // (Always for this build, so that keyboard driving can be turned on from the menu while
+    // playing: the seat is read only where a feature that needs it is on.)
     BASE.store(base, Ordering::Release);
+    BUILD_OK.store(true, Ordering::Release);
     AUTO_CENTER_MODE.store(ac_mode as u8, Ordering::Release);
     if driving {
-        KEYBOARD_DRIVING.store(true, Ordering::Relaxed);
         tracing::info!(
             "vehicle controls: keyboard driving on (W / S are gas / brake at the wheel)"
         );
@@ -724,6 +778,24 @@ mod tests {
         buf[off..off + 4].copy_from_slice(&val.to_ne_bytes());
     }
 
+    /// Keyboard driving follows the menu at once, and only on the supported build.
+    #[test]
+    fn keyboard_driving_follows_the_setting_live() {
+        let was = (
+            BUILD_OK.load(Ordering::Relaxed),
+            KEYBOARD_DRIVING.load(Ordering::Relaxed),
+        );
+        BUILD_OK.store(false, Ordering::Release);
+        set_keyboard_driving(true);
+        assert!(!keyboard_driving());
+        BUILD_OK.store(true, Ordering::Release);
+        assert!(keyboard_driving());
+        set_keyboard_driving(false);
+        assert!(!keyboard_driving());
+        BUILD_OK.store(was.0, Ordering::Release);
+        KEYBOARD_DRIVING.store(was.1, Ordering::Relaxed);
+    }
+
     #[test]
     fn helicopter_model_uses_aircraft_controls() {
         // is_aircraft clears the vehicle pointer's low four flag bits.
@@ -742,21 +814,47 @@ mod tests {
     }
 
     #[test]
+    fn mouse_jitter_stays_under_the_dead_zone() {
+        // Single counts far apart never add up.
+        assert!(!mouse_run_reaches_dead_zone(1, 1_000_000));
+        assert!(!mouse_run_reaches_dead_zone(1, 1_200_000));
+        assert!(!mouse_run_reaches_dead_zone(1, 1_400_000));
+        // A deliberate slow move: small packets close together do.
+        assert!(!mouse_run_reaches_dead_zone(2, 2_000_000));
+        assert!(!mouse_run_reaches_dead_zone(2, 2_008_000));
+        assert!(mouse_run_reaches_dead_zone(2, 2_016_000));
+        // One fast packet is past it at once.
+        assert!(mouse_run_reaches_dead_zone(40, 3_000_000));
+    }
+
+    #[test]
     fn auto_center_mode_delays_for_1_5s_and_cycles() {
-        assert!(!should_bypass_auto_center_at(AutoCenterMode::On, 100, 200));
-        assert!(should_bypass_auto_center_at(AutoCenterMode::Off, 0, 10_000_000));
+        assert!(!should_bypass_auto_center_at(AutoCenterMode::On, 100, 0, 200));
+        assert!(should_bypass_auto_center_at(AutoCenterMode::Off, 5, 0, 10_000_000));
+        // Off, but the pad's right stick looked last (or nothing looked yet) -> the title's centering.
+        assert!(!should_bypass_auto_center_at(AutoCenterMode::Off, 5, 6, 10_000_000));
+        assert!(!should_bypass_auto_center_at(AutoCenterMode::Off, 0, 0, 10_000_000));
         // Auto mode: no mouse motion yet -> allow centering.
-        assert!(!should_bypass_auto_center_at(AutoCenterMode::Auto, 0, 500_000));
+        assert!(!should_bypass_auto_center_at(AutoCenterMode::Auto, 0, 0, 500_000));
         // Within 1.5 s of mouse motion -> hold camera free.
         assert!(should_bypass_auto_center_at(
             AutoCenterMode::Auto,
             1_000_000,
+            0,
             2_499_999
+        ));
+        // ... unless the pad's right stick looked after it.
+        assert!(!should_bypass_auto_center_at(
+            AutoCenterMode::Auto,
+            1_000_000,
+            1_200_000,
+            2_000_000
         ));
         // At/after 1.5 s idle -> smoothly auto-center.
         assert!(!should_bypass_auto_center_at(
             AutoCenterMode::Auto,
             1_000_000,
+            0,
             2_500_000
         ));
         AUTO_CENTER_MODE.store(AutoCenterMode::On as u8, Ordering::SeqCst);
