@@ -3,6 +3,48 @@
 What changed in each Jord's Playset release. LarpCity's own changes are in its
 [releases](https://github.com/larpcity/larp/releases).
 
+## v1.0.3 (2026-12-12), on LarpCity v1.3.1
+
+**Shader cache: FULL.** The first start translates and compiles every shader again (slow, once): the new base and
+the new shader switches all change the translation.
+
+**New base: LarpCity v1.3.1**, the final v1.3.1 (AMD: `release/amd-v1.3.1`, commit `87f9017`; rc.4 and the fixes
+after it). From LarpCity: keyboard, mouse and controller fixes, F10 options that apply at once (frame-rate cap,
+object detail), configurable right-stick keyboard bindings, the FPS collapse on cards under 10 GB much reduced,
+experimental F10 picture rows (film grain, lens flares, field of view) and many crash and shader fixes. Their
+[release notes](https://github.com/larpcity/larp/releases/tag/v1.3.1) have the full list.
+
+**Own:**
+- Driving camera: the vehicle camera's `auto` and `off` modes hold the camera only while the mouse was the last to
+  look around. A pad's right stick gives it back to the game's auto-centre, and a small mouse dead zone keeps
+  sensor noise from counting as looking. (Before, the camera could stay stuck facing one way while driving with a
+  controller.)
+- One compute shader that AMD's compiler crashed on in VODKA's optimised form (at every start, or a hang and a lost
+  device later) is now built without the optimiser.
+
+**GPU speedups, from other forks** (details in [the guide](docs/playset.md#gpu-speedups-v103)):
+- **Async compute off** in the playset (`LARP_ASYNC_COMPUTE=0`): on my RX 9070 XT the GPU wait per frame went from
+  about 4.8 to 0.4 ms in normal play, with far fewer long frames (SousaTrashBin and Port Gellhorn found the same on
+  AMD). `LARP_ASYNC_COMPUTE=` in `user.env` turns it back on.
+- **Native 16-bit shader math** (`LARP_NATIVE_F16=1`, on): from [Port Gellhorn](https://github.com/luannzin/port-gellhorn)
+  by luannzin.
+- **Wave32 mesh shaders** (`LARP_MESH_WAVE32=1`, on) and **shared reads in compute shaders**
+  (`LARP_UNIFORM_LOADS=1`, on): from [SousaTrashBin](https://github.com/SousaTrashBin/larp) (the second after cool_fox).
+- Cheaper translated shaders, from larp upstream via SousaTrashBin: #5513, #5515, #5516, #5519, #3908.
+- A structured, optimised tiled shadow cascades shader (41 KB instead of 173 KB): jstBRA, larpcity #5603.
+- Hand-written replacements for ten of the game's compute shaders (GI probes, material masks, clouds, the
+  volumetric fog march and others): [VODKA](https://github.com/skuza-oss/vodka) by skuza.
+- Fewer GPU barriers (eyyun; a depth texture's twin from VODKA), static read-only root descriptors (Vezlin1, #5497),
+  and streamed geometry made whole in card memory on 14 GB+ cards (Vezlin1, #5499; `LARP_GEOMETRY_WHOLE=0` keeps
+  the old tile mapping).
+
+**FSR Ray Regeneration on by default** (`LARP_FSR_RR=1`), with SousaTrashBin's newer fixes: every ray's hit distance,
+exact masks, the right depth sign and jitter, and the result kept past the game's own reflection smoothing. The
+heavy ghosting of earlier releases is gone; reflections can look a little soft while the camera moves. It costs
+some fps: `LARP_FSR_RR=` in `user.env` turns it off.
+
+Each new switch can be turned off on its own in `user.env`; see [the guide](docs/playset.md#7-troubleshooting).
+
 ## v1.0.2 (2026-12-12), on LarpCity v1.3.1-amd-rc.3
 
 Ported from [VODKA](https://github.com/skuza-oss/vodka) (skuza, GPL-3.0), which carried most of them from

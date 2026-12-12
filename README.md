@@ -1,7 +1,7 @@
 # Jord's Playset
 
-**Current base: [LarpCity v1.3.1-amd-rc.3](https://github.com/larpcity/larp/releases/tag/v1.3.1-amd-rc.3)** (AMD line,
-`release/amd-v1.3.1`, commit `d61fde2`). Each release names its base in its title, its notes and
+**Current base: [LarpCity v1.3.1](https://github.com/larpcity/larp/releases/tag/v1.3.1)** (the final v1.3.1, AMD line,
+`release/amd-v1.3.1`, commit `87f9017`). Each release names its base in its title, its notes and
 `PLAYSET-BUILD.txt`; [CHANGELOG.md](CHANGELOG.md) lists the base of every release.
 
 > For anyone on AMD who's interested. I've been playing story mode and improving on this myself for the past
@@ -42,7 +42,7 @@ changing defaults, troubleshooting and known issues. What changed in each releas
 
 ## What's in it
 
-Based on **LarpCity v1.3.1-amd-rc.3** (`release/amd-v1.3.1`, commit `d61fde2`).
+Based on **LarpCity v1.3.1** (AMD: `release/amd-v1.3.1`, commit `87f9017`).
 
 | | What it does | From | Switch (default in the playset) |
 |---|---|---|---|
@@ -50,13 +50,14 @@ Based on **LarpCity v1.3.1-amd-rc.3** (`release/amd-v1.3.1`, commit `d61fde2`).
 | Minimap zoom | Two rows in **F10**: zoom for the normal and for the expanded minimap, 0.75x to 3x. | own | F10, HUD tab |
 | Map cursor | The mouse is captured again as soon as the world map closes (no cursor left over the game). A pad press hands the map cursor back to the game. | own | always |
 | Overlay | The performance overlay counts the frames AMD's swap chain generates. | own | always |
+| Driving camera | The vehicle camera's `auto` and `off` modes hold the camera only while the mouse was the last to look around; a pad's right stick gives it back to the game's auto-centre, and a small mouse dead zone keeps sensor noise from counting as looking. | own | always |
 | FSR 4 frame generation on AMD's swap chain | AMD's frame-generation swap chain presents and paces the generated frames. Anti-Lag 2 is told which ones are generated. | [SousaTrashBin](https://github.com/SousaTrashBin/larp) | `LARP_FSR_FG_PROXY=1`, `LARP_FSR_FG_VERSION=4.0.2`, `LARP_ANTILAG2_FG=1` |
 | Tree outline fix | No more black outlines around trees against the sky on AMD. | bobjoe400 (larpcity #3027 / PR #3535) | `LARP_KILLS_GO_ON=all` |
 | FSR mip bias | Textures one step sharper under FSR upscaling (AMD's `log2(render/display)`). | egemego, via SousaTrashBin | `LARP_MIP_BIAS=auto-soft` |
 | Anisotropic filtering floor | 16x filtering: sharper roads at flat angles. | larp-winner, via SousaTrashBin | `LARP_ANISOTROPY=16` |
 | AMD driver crash workarounds | Leaves out three draws that AMD's driver loses the device on. | Jaxe, via SousaTrashBin | `LARP_AMD_LEAVE_OUT` (on for AMD) |
 | Recording order | Recording threads take each frame's longest tasks first. | harp | `LARP_RECORD_ORDER` (on) |
-| Async compute | Async compute stays on with the extra recording threads. | harp | `LARP_ASYNC_COMPUTE` (on) |
+| Async compute | harp's port keeps the game's async compute working with the extra recording threads. The playset turns it **off**: on AMD the game's compute work is faster on the graphics queue (GPU wait per frame ~4.8 → ~0.4 ms on an RX 9070 XT in normal play, far fewer long frames). | harp; off as SousaTrashBin and Port Gellhorn found | `LARP_ASYNC_COMPUTE=0` (`LARP_ASYNC_COMPUTE=` in `user.env` turns it back on) |
 | Phone photos | Photos taken with the in-game phone camera were all black on AMD: the picture is now copied in a readable state. | [VODKA](https://github.com/skuza-oss/vodka) 0.3.2 | always |
 | Water-edge halos | No more red, blue or purple outlines along water edges and around people over water. | hasmangreg & ivorycrayon (larpcity #1816), via VODKA | `LARP_ALIAS_OVERLAP_LIMIT` (on) |
 | Fast camera turns | The game's ~330°/s limit on the camera's turn between frames is removed, so fast mouse turns give FSR full motion vectors (less ghosting). | SASKOMANDO (SAS CNF launcher 1.4.2, larpcity #3362), via VODKA | `LARP_TURN_LIMIT=1` keeps the limit |
@@ -64,8 +65,15 @@ Based on **LarpCity v1.3.1-amd-rc.3** (`release/amd-v1.3.1`, commit `d61fde2`).
 | Depth of field and heat haze toggles | Two F10 Display rows to turn off the background blur and the shimmer over hot roads. Take effect on the next start. | Darner / TrustNo1 and VIda, via VODKA | `LARP_DEPTH_OF_FIELD=0`, `LARP_HEAT_HAZE=0` (both on by default) |
 | CPU speedups | Fewer redundant buffer bindings, lock-free checks and cheaper lookups on the render thread. | [VODKA](https://github.com/skuza-oss/vodka) | always |
 | Shader optimiser | VODKA's DXIL optimiser and fast-math: less work for the card per frame (about 31 → 38 fps at the same spot on an RX 9070 XT). The first start with it rebuilds every shader. | VODKA | `LARP_SHADER_OPT=vodka` (on; `LARP_SHADER_OPT=` in `user.env` turns it off) |
+| AMD compiler crash fix | One compute shader that AMD's compiler crashed on in its optimised form (at every start, or a hang and a lost device later) is built without the optimiser. | own | always |
+| Native 16-bit shader math | The game's half-precision sums, products and conversions run as halves on cards that support it, instead of through 32-bit floats. | [Port Gellhorn](https://github.com/luannzin/port-gellhorn) (luannzin) | `LARP_NATIVE_F16=1` (on) |
+| Wave32 mesh shaders, shared reads | Mesh shaders written for the console's 32-wide waves are declared as such (RDNA 4 otherwise runs them 64 wide), and in compute shaders a read that is the same for every lane is made once per wave. | [SousaTrashBin](https://github.com/SousaTrashBin/larp) | `LARP_MESH_WAVE32=1`, `LARP_UNIFORM_LOADS=1` (both on) |
+| Cheaper translated shaders | An exact two-instruction float split instead of integer divides (#5515), memory fences only at the barriers that need them (#5513), native bit-field reads, cheaper bit tests and 24-bit multiplies (#5516, #5519), one shared-memory atomic per wave (#3908). | larp upstream, via SousaTrashBin | always |
+| Shadow cascades shader | A structured, optimised build of the tiled shadow cascades compute shader (41 KB instead of 173 KB). | jstBRA (larpcity #5603) | always |
+| VODKA compute shaders | Hand-written replacements for ten of the game's compute shaders: GI probe sampling and its temporal accumulation, material masks, cloud density, the volumetric fog march, raster classification, a radix sort and a fluid step. | [VODKA](https://github.com/skuza-oss/vodka) | always |
+| GPU queue work | Merged and fewer global barriers per call (eyyun), a depth texture's twin only in the layouts it is used in (VODKA), read-only root descriptors marked static (Vezlin1, #5497), and streamed geometry made whole in card memory on 14 GB+ cards instead of tile-mapped (Vezlin1, #5499). | eyyun, VODKA, Vezlin1 | always (`LARP_GEOMETRY_WHOLE=0` keeps the tile mapping) |
 | Small crash fixes | Upstream larp fixes #5466, #5473, #5488, #5490, #5504, #5522 (stale fog and cloud patches in open sky) and larpcity #3531 (water patch culling). | larp / larpcity, via VODKA 0.5.3 | always |
-| FSR Ray Regeneration | AMD's denoiser on the game's reflections. Off: it ghosts badly when moving. | SousaTrashBin | `LARP_FSR_RR=1` to try it |
+| FSR Ray Regeneration | AMD's denoiser on the game's reflections, with SousaTrashBin's fixes: every ray's hit distance, exact masks, the depth and jitter right, and the result kept past the game's own reflection smoothing. The heavy ghosting is gone; reflections can look a little soft while the camera moves. Costs some fps. | SousaTrashBin | `LARP_FSR_RR=1` (on; `LARP_FSR_RR=` in `user.env` turns it off) |
 | Input and audio | 1:1 mouse camera, keyboard driving, audio heap kept in RAM, audio decoder priority. | LarpCity | `LARP_MOUSE_CAMERA=direct`, `LARP_KEYBOARD_DRIVING=1`, `LARP_AUDIO_LOCK=1`, `LARP_XMA_PRIORITY=2` |
 
 **Starting settings:** a new install also starts with my F10 settings: FSR ultra quality, sharpening 0.6,
@@ -101,16 +109,17 @@ matters more than the card.
 
 ## Install
 
-**New install (easiest):** download **`jords-playset-<version>-windows-amd-FULL.zip`**. It's LarpCity v1.3.1-amd-rc.3 with the playset already in it.
+**New install (easiest):** download **`jords-playset-<version>-windows-amd-FULL.zip`**. It's LarpCity v1.3.1 (AMD) with the playset already in it.
 1. Extract it anywhere, for example `C:\Games`. You get a `Larp` folder.
 2. In `Larp`, run `configure.cmd` and pick your unpacked game folder (the one with `game_scarlett_master.exe`).
 3. Start `series-x.cmd` (16 GB cards) or `series-s.cmd` (8-12 GB cards). Set your screen's resolution in F10.
 
-**Already have LarpCity v1.3.1-amd-rc.3 set up?** Download **`jords-playset-<version>-windows-amd.zip`** (playset files only) and extract it into the folder that *contains* your `Larp` folder, so it merges, replacing files. `Larp\bin\playset.env` should exist afterwards.
+**Already have LarpCity v1.3.1 (AMD) set up?** Download **`jords-playset-<version>-windows-amd.zip`** (playset files only) and extract it into the folder that *contains* your `Larp` folder, so it merges, replacing files. `Larp\bin\playset.env` should exist afterwards.
 
 Right-click a downloaded zip, Properties, tick **Unblock**, before extracting: otherwise Windows can block the scripts.
 
-The first start compiles shaders again (once), like after any new `larp.exe`.
+The first start translates and compiles every shader again (once, slow), like after any new `larp.exe` that changes the
+shader translation.
 
 **Change a playset default** by putting it in your own `user.env` beside `options.ini`. That file is read
 after the playset's, and no update replaces it. For example `LARP_ANISOTROPY=8`, or `LARP_ANISOTROPY=` with
@@ -137,7 +146,9 @@ merged, played, then released, with credit in the table above.
 
 - **[LarpCity](https://github.com/larpcity/larp)** and everyone in its
   [credits](docs/larpcity-readme.md#credits-contributors--license), and **VIctory**, which it builds on.
-- **SousaTrashBin**, **bobjoe400**, **egemego**, **harp**, **Jaxe**, **larp-winner**: the fork work listed above.
+- **SousaTrashBin** ([SousaTrashBin/larp](https://github.com/SousaTrashBin/larp)), **skuza** ([VODKA](https://github.com/skuza-oss/vodka)),
+  **luannzin** ([Port Gellhorn](https://github.com/luannzin/port-gellhorn)), **bobjoe400**, **egemego**, **harp**, **Jaxe**,
+  **larp-winner**, **eyyun**, **Vezlin1**, **jstBRA**: the fork and upstream work listed above.
 - LarpCity's original README is in [docs/larpcity-readme.md](docs/larpcity-readme.md).
 
 ## License

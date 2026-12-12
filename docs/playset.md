@@ -28,7 +28,7 @@ higher number on the counter. For the most fps at any cost, lower the upscaler m
    which one). Everything in LarpCity works as its own docs say.
 2. **The best of other forks.** Fixes and features from other LarpCity/larp forks, read and tested before
    they go in, with their authors credited.
-3. **My own fixes.** HUD-less frame generation, minimap zoom, map cursor and overlay fixes.
+3. **My own fixes.** HUD-less frame generation, minimap zoom, map cursor, driving camera and overlay fixes.
 
 On top of that, the playset turns on a set of switches by default (`bin\playset.env`), so the build plays the
 way I play it without anyone having to look up switches.
@@ -74,7 +74,7 @@ What the playset adds to LarpCity's `Larp\` folder:
 | `bin\playset.env` | The playset's default switches ([section 4](#4-whats-in-it-in-detail)). |
 | `bin\playset-settings.ini`, `bin\playset-menu_style.ini` | The playset's starting F10 settings, copied into `data\7952987A\` on a new install only ([section 6](#6-starting-f10-settings)). |
 | `bin\shader-replace\` | The replacement shaders built with this `larp.exe`. |
-| `bin\fsr\amd_fidelityfx_denoiser_dx12.dll` | AMD's denoiser (FidelityFX SDK 2.4.0, AMD-signed), only used by `LARP_FSR_RR=1`. |
+| `bin\fsr\amd_fidelityfx_denoiser_dx12.dll` | AMD's denoiser (FidelityFX SDK 2.4.0, AMD-signed, the same SDK as LarpCity's other FSR files), for Ray Regeneration (`LARP_FSR_RR`, on in the playset). |
 | `PLAYSET-BUILD.txt` | Version, base LarpCity version, source commit and the SHA-256 of `larp.exe`. |
 | `PLAYSET-LICENSE.txt` | GPL-3.0. |
 
@@ -147,6 +147,14 @@ another build the rows do nothing and the log says so.
 With `LARP_FSR_FG_PROXY=1`, AMD's swap chain makes the generated frames, so larp didn't see them and the
 performance overlay showed the base frame rate. The overlay now counts them.
 
+### Driving camera with a mouse (own)
+
+- The vehicle camera's `auto` and `off` modes (`F8` cycles auto, off, on) hold the camera only while the mouse was
+  the last to look around. Before, they also held it while you drove with a controller, so the camera looked
+  stuck facing forward or sideways.
+- Moving a pad's right stick gives the camera back to the game's own auto-centre, in every mode.
+- A small mouse dead zone: single counts of sensor noise or a bumped desk no longer count as looking.
+
 ### FSR 4 frame generation on AMD's swap chain (SousaTrashBin)
 
 `LARP_FSR_FG_PROXY=1`, `LARP_FSR_FG_VERSION=4.0.2`, `LARP_ANTILAG2_FG=1`
@@ -181,12 +189,34 @@ switching it compiles the shaders again.
 Three draws make AMD's driver lose the device (crash with `-2005270523`). They're left out on AMD cards. The
 log lists them. `LARP_AMD_LEAVE_OUT=off` draws them again, for testing a new driver.
 
-### Recording order and async compute (harp)
+### Recording order (harp) and async compute (off in the playset)
 
-`LARP_RECORD_ORDER`, `LARP_ASYNC_COMPUTE` (both on in larp itself)
+`LARP_RECORD_ORDER` (on in larp itself), `LARP_ASYNC_COMPUTE=0` (the playset)
 
 Larp's recording threads take each frame's longest tasks first, so one long task no longer finishes last.
-With larp's extra recording threads, the game's async compute stays on.
+harp's port keeps the game's async compute working with larp's extra recording threads, but on AMD the game's
+compute work runs faster on the graphics queue: in normal play on my RX 9070 XT the GPU wait per frame went from
+about 4.8 ms to 0.4 ms, and frames over 100 ms went from about 13% to 3%. SousaTrashBin and Port Gellhorn found
+the same. So the playset turns it off. `LARP_ASYNC_COMPUTE=` (empty) in `user.env` turns it back on. It doesn't
+touch the shader cache.
+
+### GPU speedups (v1.0.3)
+
+Less work for the card each frame, from several forks. Those marked *shader cache* change how shaders are
+translated: switching one off or on rebuilds the shaders at the next start (slow, once).
+
+| What | From | Switch |
+|---|---|---|
+| **Native 16-bit math:** the game's half-precision sums, products and conversions run as halves on cards that report native 16-bit support (RDNA cards do), instead of through 32-bit floats. *Shader cache.* | Port Gellhorn (luannzin) | `LARP_NATIVE_F16=1`; `=narrow` only the conversions; empty: off |
+| **Wave32 mesh shaders:** mesh shaders written for the console's 32-wide waves are declared as such; RDNA 4 otherwise runs them 64 wide. *Shader cache.* | SousaTrashBin | `LARP_MESH_WAVE32=1`; empty: off |
+| **Shared reads:** in compute shaders, a read that is the same for every lane is made once per wave and kept in scalar registers, as on the console. *Shader cache.* | SousaTrashBin (after cool_fox) | `LARP_UNIFORM_LOADS=1`; empty: off |
+| **Cheaper translation:** an exact float split instead of integer divides (#5515), memory fences only at barriers that need them (#5513), native bit-field reads, cheaper bit tests and 24-bit multiplies (#5516, #5519), one shared-memory atomic per wave (#3908). | larp upstream, via SousaTrashBin | always |
+| **Shadow cascades:** a structured, optimised build of the tiled shadow cascades compute shader (41 KB instead of 173 KB). | jstBRA (larpcity #5603) | always |
+| **VODKA's compute shaders:** hand-written replacements for ten of the game's compute shaders (GI probe sampling and accumulation, material masks, cloud density, the volumetric fog march, raster classification, a radix sort, a fluid step). | VODKA (skuza) | always |
+| **Barriers:** redundant global barriers merged per call (eyyun); a depth texture's twin only takes part in the layouts it is used in (VODKA). | eyyun, VODKA | always |
+| **Root descriptors:** read-only layer descriptors are marked static, so the driver can cache them (#5497). | Vezlin1 | always |
+| **Whole geometry buffers:** on cards with 14 GB or more, streamed geometry is made whole in card memory instead of tile-mapped piece by piece (#5499). | Vezlin1 | `LARP_GEOMETRY_WHOLE=0` keeps the tile mapping |
+| **AMD compiler crash:** one compute shader that AMD's compiler crashed on in VODKA's optimised form (at every start, or a hang and a lost device later) is built without the optimiser. | own | always |
 
 ### Input and audio (LarpCity switches the playset turns on)
 
@@ -198,11 +228,14 @@ With larp's extra recording threads, the game's async compute stays on.
 | `LARP_AUDIO_LOCK` | `1` | The audio heap stays in RAM: no crackle after long sessions. |
 | `LARP_XMA_PRIORITY` | `2` | The audio decoder runs above the GPU helper threads: no audio stutter on 8-core CPUs. |
 
-### FSR Ray Regeneration (SousaTrashBin), off
+### FSR Ray Regeneration (SousaTrashBin), on
 
-`LARP_FSR_RR=1` to try it. AMD's denoiser on the game's reflections. Reflections are cleaner standing still,
-but it ghosts badly when moving and costs frames, so the playset leaves it off. The denoiser DLL is in the
-zip, so you can try it with one line in `user.env`.
+`LARP_FSR_RR=1` (the playset). AMD's denoiser on the game's reflections, in place of the game's own filter. With
+SousaTrashBin's newer fixes it gets every ray's hit distance, exact masks, the right depth sign and camera jitter,
+and its result is kept past the game's own reflection smoothing (`LARP_FSR_RR_BYPASS_TR`, on). That took away the
+heavy ghosting of v1.0.0-v1.0.2, so it's on now. Reflections can still look a little soft while the camera moves
+and sharpen when it stops. It costs some fps. `LARP_FSR_RR=` (empty) in `user.env` turns it off;
+`LARP_FSR_RR_SHARP=1` tries a sharper tuning. The denoiser DLL is in `bin\fsr\`.
 
 Every switch is also in the full [switch reference](environment-variables.md), marked *Jord's Playset*
 where the playset sets it.
@@ -220,7 +253,7 @@ LARP_ANISOTROPY=8          # 8x instead of 16x
 LARP_MIP_BIAS=auto         # sharper textures than auto-soft
 LARP_FG_HUDLESS=0          # switch the HUD-less frame generation off
 LARP_FSR_FG_PROXY=         # nothing after = = the playset default is switched off: larp presents frame generation itself
-LARP_FSR_RR=1              # try Ray Regeneration
+LARP_FSR_RR=                # Ray Regeneration off
 ```
 
 Settings that have an F10 row (resolution, upscaler, frame generation, HDR, controls, minimap zoom) are best set
@@ -287,6 +320,9 @@ LarpCity's [troubleshooting guide](troubleshooting-and-crashes.md) covers exit c
 | Uneven pacing with frame generation | Try without AMD's swap chain: `LARP_FSR_FG_PROXY=` and `LARP_ANTILAG2_FG=` (both empty) in `user.env`. |
 | Device removed (`-2005270523`) on AMD | Check that the log lists `AMD driver crash workarounds`. A newer driver may have new programs; report it with the log. |
 | Shimmering textures | `LARP_MIP_BIAS=` (empty) or a smaller number (`-0.5`). |
+| Reflections look noisy, smeared or wrong | `LARP_FSR_RR=` (empty) turns Ray Regeneration off. |
+| Effects missing or broken after updating to v1.0.3 | Turn the new shader switches off one at a time in `user.env`: `LARP_NATIVE_F16=`, `LARP_MESH_WAVE32=`, `LARP_UNIFORM_LOADS=` (then `LARP_SHADER_OPT=`). Each change rebuilds the shaders once. Please report which one it was. |
+| Lower fps or long frames after updating | `LARP_ASYNC_COMPUTE=` (empty) brings async compute back, in case your card does better with it. |
 | Minimap zoom rows do nothing | Only build 1.0.2.1 is supported. The log says `minimap: zoom hook installed` on a supported build. |
 | The game compiles shaders at every start | Something deletes `cache\`, often antivirus. See LarpCity's `2b-Optional-Defender-Exclusion-RunAsAdmin.bat`. |
 
@@ -297,7 +333,7 @@ LarpCity's [troubleshooting guide](troubleshooting-and-crashes.md) covers exit c
 - **Phone scrolling with frame generation** looks less grainy with the HUD-less fix, but scrolling text still
   moves at the game's real frame rate. AMD's frame generation takes the HUD from the newest real frame. A next
   step (handing AMD the HUD layer itself) is being looked at.
-- **Ray Regeneration** ghosts when moving (off by default).
+- **Ray Regeneration:** reflections can look a little soft while the camera moves (`LARP_FSR_RR=` turns it off).
 - **The area-name popups** show only the first time you enter an area, as in the game itself. Showing them
   every time is being looked at.
 
