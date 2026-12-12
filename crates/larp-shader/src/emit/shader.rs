@@ -866,6 +866,15 @@ impl Shader {
             self.m.set_strict_outputs(strict_outputs);
             self.m.set_allow_fmad_contract(true);
         }
+        // `LARP_UNIFORM_LOADS` (opt-in): first-lane reads of the wave-uniform elements a compute
+        // program's reads give, before the clean-up (which keeps them, `vodka.rs`).
+        if self.threads.is_some()
+            && self.mesh.is_none()
+            && super::uniform_loads()
+            && self.m.first_lane_loads() > 0
+        {
+            self.flags |= flags::WAVE_OPS;
+        }
         let passes = opt & super::bitcode::opt::MODULE;
         if opt & super::bitcode::opt::VODKA_PASSES != 0 {
             // VODKA's optimiser in place of ours, only when a VODKA pass is named

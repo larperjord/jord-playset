@@ -10,6 +10,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 pub mod opt;
 mod pairs;
+mod uniform;
 /// VODKA's optimiser (VODKA skuza-oss 8c65543, larpcity #3145 lineage, GPL-3.0): runs in
 /// place of [`opt`] only when `LARP_SHADER_OPT` names one of its own passes.
 mod vodka;

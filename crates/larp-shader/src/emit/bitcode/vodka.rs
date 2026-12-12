@@ -1681,6 +1681,10 @@ impl Module {
                 };
                 (self.int_value(opcode) == Some(117)).then_some(x)
             })?;
+        // The first-lane reads `LARP_UNIFORM_LOADS` made stay (`uniform.rs`).
+        if crate::emit::uniform_loads() && self.is_first_lane_load(x) {
+            return None;
+        }
         // Every legal source lane has the same value. The DXIL result is
         // undefined on inactive sources and helpers. In particular, replacing
         // both reads of a uniform value in the ballot + helper fallback lets the
@@ -6486,6 +6490,9 @@ impl Module {
         let mut repl: Vec<Option<V>> = vec![None; self.insts.len()];
         let mut clear_nu: Vec<usize> = Vec::new();
         let mut any_repl = false;
+        // `LARP_UNIFORM_LOADS` puts first-lane reads on read elements so that the driver's
+        // compiler keeps them in scalar registers: folding them away undoes exactly that.
+        let keep_first_lane_loads = crate::emit::uniform_loads();
         let is_u = |v: V| match v {
             V::Const(_) | V::Global(_) | V::Func(_) => true,
             V::Inst(u) => uni[u as usize],
@@ -6499,6 +6506,7 @@ impl Module {
                         .is_some_and(|&op| self.vk_int_k(op) == Some((32, 118)))
                     && let Some(&arg) = args.get(1)
                     && is_u(arg)
+                    && !(keep_first_lane_loads && self.is_first_lane_load(arg))
                 {
                     repl[id] = Some(arg);
                     any_repl = true;
