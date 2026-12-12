@@ -573,6 +573,39 @@ fn layout_name(layout: u32) -> String {
     if layout == u32::MAX { "UNDEFINED".to_owned() } else { layout.to_string() }
 }
 
+/// `D3D12_BARRIER_FLAG_DISCARD`: the texture's contents are not kept across the
+/// layout change.
+const BARRIER_FLAG_DISCARD: u32 = 1;
+
+/// Whether a layout is one a depth texture's twin is used in: common, or
+/// unordered access (the generic one and the direct and compute queues' own,
+/// `D3D12_BARRIER_LAYOUT` 18, 20, 24 and 26).
+fn layout_touches_twin(layout: u32) -> bool {
+    matches!(layout, LAYOUT_COMMON | LAYOUT_UNORDERED_ACCESS | 18 | 20 | 24 | 26)
+}
+
+/// What a depth texture's entry asks of its twin: whether its sync and access
+/// go in a global barrier as well (only when the entry enters, leaves or stays
+/// in a layout the twin is used in: in the others no shader reaches the twin),
+/// and the copy between them: `Some(true)` the depth into the twin (entering
+/// unordered access), `Some(false)` the twin back into the depth (leaving it),
+/// none for an entry whose contents are discarded or that copies nothing.
+/// (From VODKA, skuza-oss/vodka 7a943dd, GPL-3.0-or-later.)
+fn twin_barrier_actions(from: u32, to: u32, flags: u32) -> (bool, Option<bool>) {
+    let global = layout_touches_twin(from) || layout_touches_twin(to);
+    let discarded = flags & BARRIER_FLAG_DISCARD != 0;
+    let copy = if discarded {
+        None
+    } else if to == LAYOUT_UNORDERED_ACCESS && !matches!(from, LAYOUT_UNORDERED_ACCESS | LAYOUT_UNDEFINED) {
+        Some(true)
+    } else if from == LAYOUT_UNORDERED_ACCESS && !matches!(to, LAYOUT_UNORDERED_ACCESS | LAYOUT_UNDEFINED) {
+        Some(false)
+    } else {
+        None
+    };
+    (global, copy)
+}
+
 /// What a title call states, read.
 #[derive(Default)]
 pub(crate) struct Read {
@@ -818,16 +851,18 @@ impl Read {
             }
         };
         if let Some(twin) = twin {
-            // The shaders' unordered access is the twin's, a texture the
-            // entry does not name: its sync and access also as a global
-            // barrier, which orders the twin's writes and reads as the
-            // entry orders the depth texture's.
-            self.take(Global { sync: r.sync, access: r.access });
             let [from, to] = r.layout;
-            if to == LAYOUT_UNORDERED_ACCESS && !matches!(from, LAYOUT_UNORDERED_ACCESS | LAYOUT_UNDEFINED) {
-                self.twins.push((true, at, twin, r.sub));
-            } else if from == LAYOUT_UNORDERED_ACCESS && !matches!(to, LAYOUT_UNORDERED_ACCESS | LAYOUT_UNDEFINED) {
-                self.twins.push((false, at, twin, r.sub));
+            let (global, copy) = twin_barrier_actions(from, to, r.flags);
+            if global {
+                // The shaders' unordered access is the twin's, a texture the
+                // entry does not name: its sync and access also as a global
+                // barrier, which orders the twin's writes and reads as the
+                // entry orders the depth texture's, when the entry enters,
+                // leaves or stays in a layout the twin is used in.
+                self.take(Global { sync: r.sync, access: r.access });
+            }
+            if let Some(into_twin) = copy {
+                self.twins.push((into_twin, at, twin, r.sub));
             }
         }
         self.textures.push(Texture {
@@ -1439,6 +1474,33 @@ pub(crate) fn sync_seen(list: &HostList, cache: bool, flags: u32, control: u32, 
             if cache { "0x418 (caches)" } else { "0x420 (wait for earlier work)" }
         )
     });
+}
+
+#[cfg(test)]
+mod twin_tests {
+    use super::{
+        BARRIER_FLAG_DISCARD, LAYOUT_COMMON, LAYOUT_DEPTH_STENCIL_READ, LAYOUT_DEPTH_STENCIL_WRITE, LAYOUT_SHADER_RESOURCE,
+        LAYOUT_UNDEFINED, LAYOUT_UNORDERED_ACCESS, twin_barrier_actions,
+    };
+
+    #[test]
+    fn the_twin_takes_part_only_in_its_own_layouts_and_a_discard_copies_nothing() {
+        // Depth layouts only: no shader reaches the twin, no global barrier, no copy.
+        assert_eq!(twin_barrier_actions(LAYOUT_DEPTH_STENCIL_WRITE, LAYOUT_SHADER_RESOURCE, 0), (false, None));
+        assert_eq!(twin_barrier_actions(LAYOUT_SHADER_RESOURCE, LAYOUT_DEPTH_STENCIL_WRITE, 0), (false, None));
+        assert_eq!(twin_barrier_actions(LAYOUT_DEPTH_STENCIL_WRITE, LAYOUT_DEPTH_STENCIL_READ, 0), (false, None));
+        // Into and out of unordered access: the barrier and the copy, as before.
+        assert_eq!(twin_barrier_actions(LAYOUT_DEPTH_STENCIL_WRITE, LAYOUT_UNORDERED_ACCESS, 0), (true, Some(true)));
+        assert_eq!(twin_barrier_actions(LAYOUT_UNORDERED_ACCESS, LAYOUT_DEPTH_STENCIL_WRITE, 0), (true, Some(false)));
+        assert_eq!(twin_barrier_actions(LAYOUT_UNORDERED_ACCESS, LAYOUT_UNORDERED_ACCESS, 0), (true, None));
+        assert_eq!(twin_barrier_actions(LAYOUT_UNDEFINED, LAYOUT_UNORDERED_ACCESS, 0), (true, None));
+        assert_eq!(twin_barrier_actions(LAYOUT_COMMON, LAYOUT_SHADER_RESOURCE, 0), (true, None));
+        // Discarded contents: the barrier still, no copy.
+        assert_eq!(
+            twin_barrier_actions(LAYOUT_DEPTH_STENCIL_WRITE, LAYOUT_UNORDERED_ACCESS, BARRIER_FLAG_DISCARD),
+            (true, None)
+        );
+    }
 }
 
 #[cfg(test)]
