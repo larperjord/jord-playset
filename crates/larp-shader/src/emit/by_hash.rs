@@ -438,6 +438,23 @@ fn stripped_gone_of(h: u64) -> bool {
     STRIPPED_GONE.contains(&h)
 }
 
+/// Programs emitted without VODKA's optimiser and fast-math bits when `LARP_SHADER_OPT`
+/// names them (`emit::shader_opt`), by the hash they are known by ([`hash`]): AMD's
+/// `amdxc64` compiler crashes on their VODKA form, or hangs, and a hang on one compiler
+/// thread was followed by the card's removal (RX 9070 XT, 2026-12-12: pipeline
+/// eb69bd973055aac38743bc2f36e476db making for 102 s, then 0x887A0006). In our own form
+/// the driver makes them, as with option 69's translation, where the program drew.
+pub(crate) const VODKA_OFF: &[u64] = &[
+    // A compute program: the guard caught amdxc64's crash on pipeline
+    // e55232fff55d2cfde64781ee6cf96986 at every start under VODKA's optimiser.
+    0xc1ee_e35d_bc50_a9ef,
+];
+
+/// Whether the program in `c` is one of [`VODKA_OFF`].
+pub(super) fn vodka_off(c: &Container) -> bool {
+    VODKA_OFF.contains(&hash(c))
+}
+
 /// The hash `c` is known by, as a number (its 16 hex digits).
 pub(super) fn hash(c: &Container) -> u64 {
     let h = blake3::hash(c.raw);

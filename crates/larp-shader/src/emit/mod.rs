@@ -279,9 +279,35 @@ pub fn join_edges() -> bool {
 /// Part of the translation: the shader cache keys on it (`larp-gpu`'s
 /// does).
 pub fn shader_opt() -> u32 {
+    if let Some(passes) = OPT_FOR_PROGRAM.get() {
+        return passes;
+    }
     static PASSES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
     *PASSES.get_or_init(|| parse_shader_opt(std::env::var("LARP_SHADER_OPT").ok().as_deref()))
 }
+
+thread_local! {
+    /// The passes for the program this thread is emitting, where a rule by its hash sets
+    /// them apart from [`shader_opt`]'s ([`by_hash::vodka_off`]); `None` outside such an
+    /// emission.
+    static OPT_FOR_PROGRAM: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+/// `f` with [`shader_opt`] giving `passes` on this thread, as it was again after.
+fn with_shader_opt<R>(passes: u32, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<u32>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            OPT_FOR_PROGRAM.set(self.0);
+        }
+    }
+    let _restore = Restore(OPT_FOR_PROGRAM.replace(Some(passes)));
+    f()
+}
+
+/// The passes a program a rule keeps from VODKA's optimiser gets: ours, as with
+/// `LARP_SHADER_OPT` unset (none of VODKA's passes, neither fast-math bit).
+const VODKA_OFF_PASSES: u32 = bitcode::opt::ALL;
 
 /// Whether pixel-shader discard calls are deferred to a unified exit block.
 /// This is an opt-in workaround for an AMD RDNA 2 DXIL compiler miscompile;
@@ -337,6 +363,21 @@ fn parse_shader_opt(value: Option<&str>) -> u32 {
         None => v.parse().ok(),
     });
     parsed.map_or(bitcode::opt::ALL, |n| n & SHADER_OPT_BITS)
+}
+
+#[cfg(test)]
+#[test]
+fn a_program_kept_from_vodka_gets_our_passes_and_the_thread_its_own_after() {
+    assert_eq!(VODKA_OFF_PASSES & (FAST_MUL_LEGACY | FAST_FP | bitcode::opt::VODKA_PASSES), 0);
+    let before = shader_opt();
+    let inner = with_shader_opt(VODKA_OFF_PASSES, || {
+        assert_eq!(shader_opt(), VODKA_OFF_PASSES);
+        assert!(!vodka_passes());
+        with_shader_opt(0, shader_opt)
+    });
+    assert_eq!(inner, 0);
+    assert_eq!(shader_opt(), before);
+    assert!(by_hash::VODKA_OFF.contains(&0xc1ee_e35d_bc50_a9ef));
 }
 
 #[cfg(test)]
@@ -900,6 +941,11 @@ pub fn emit(
     res: &resource::Resources,
 ) -> Result<HostShader, ShaderError> {
     let _zone = larp_tracy::zone!("shader: emit");
+    // A program AMD's compiler cannot take in VODKA's form is emitted as without it
+    // ([`by_hash::vodka_off`]).
+    if vodka_passes() && by_hash::vodka_off(c) {
+        return with_shader_opt(VODKA_OFF_PASSES, || emit(c, native, p, st, io, res));
+    }
     ir::with_gone(by_hash::stripped_gone(c), || {
         match emit_forms(c, native, p, st, io, res) {
             // A descriptor only measured: once more with eight-dword loads taken for 2D
