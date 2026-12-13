@@ -532,7 +532,8 @@ pub(super) fn tag13_gate(program: &crate::native::NativeProgram, host_wave32: bo
 /// `ALIKE`, `own_bits.rs` for wave64 CS > 32 threads on wave32 hosts,
 /// `bitcode/pairs.rs` for `Rule::LanePairs` on wave64 CS targeting wave32,
 /// `intersect.rs` for BVH ops, `lower/perm.rs` for `v_perm_b32`/`v_movrel*`,
-/// and `counted.rs` for backward branches); [`NO_RULES`] when none applies.
+/// `counted.rs` for backward branches, and tag 18 for CS_TemporalResolve2_Water's
+/// ray-ID-checked fallback loads); [`NO_RULES`] when none applies.
 pub fn rules_for(container: &[u8]) -> [u8; 32] {
     let Ok(c) = Container::parse(container) else {
         return NO_RULES;
@@ -758,7 +759,42 @@ fn rules_digest_with_scoped(
         f.bytes(scoped_counted);
         any = true;
     }
+    // CS_TemporalResolve2_Water's ten fallback radiance loads check the ray ID
+    // ([`water_fallback_load`]; iceboerg00/larp-amd #720): this program alone.
+    if h == WATER_RESOLVE {
+        push_tag!(18);
+        f.list(WATER_FALLBACK_LOADS, |f, &offset| f.usize(offset));
+        any = true;
+    }
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }
+}
+
+// CS_TemporalResolve2_Water uses two five-tap searches when its depth-guided
+// samples fail. Only these ten radiance loads omit the producers' ray-ID check.
+const WATER_RESOLVE: u64 = 0x9a33_a94e_2820_9a2f;
+const WATER_FALLBACK_LOADS: &[usize] = &[
+    0x12244, 0x12294, 0x122d0, 0x12314, 0x1236c,
+    0x1246c, 0x124bc, 0x124f8, 0x1253c, 0x12594,
+];
+
+/// Whether the image load at `offset` of the program `hash` is one of
+/// CS_TemporalResolve2_Water's fallback radiance loads ([`WATER_FALLBACK_LOADS`]).
+pub(super) fn water_fallback_load(hash: u64, offset: usize) -> bool {
+    hash == WATER_RESOLVE && WATER_FALLBACK_LOADS.contains(&offset)
+}
+
+#[cfg(test)]
+mod water_fallback_tests {
+    use super::{WATER_RESOLVE, water_fallback_load};
+
+    #[test]
+    fn only_guard_the_fallback_taps() {
+        assert!(water_fallback_load(WATER_RESOLVE, 0x12244)); // first search
+        assert!(water_fallback_load(WATER_RESOLVE, 0x12594)); // second search
+        assert!(!water_fallback_load(WATER_RESOLVE, 0x112bc)); // depth-guided tap
+        assert!(!water_fallback_load(WATER_RESOLVE, 0x127b8)); // history input
+        assert!(!water_fallback_load(0, 0x12244));
+    }
 }
 
 /// The encoding [`rules_for`] digests: every number as 8 bytes little-endian, a list with its
