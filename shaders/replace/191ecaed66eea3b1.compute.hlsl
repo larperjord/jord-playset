@@ -21,6 +21,9 @@
 //   unified into two [loop] marches (steps 0..3 pre-barrier, steps 4..11 post-barrier).
 // - Interface: user data b0 space0 (8 dwords), t252/t253 space1, immediate samplers s0..s4 space0,
 //   [numthreads(256, 1, 1)], no [WaveSize].
+// - The tile list (table 0 +0x780) is R32_UINT: its word is read as uint and bit 14 is set with
+//   InterlockedOr, and the console-wave exchange marks are atomic ORs (larpcity/larp c90812f2 #6313 and
+//   skuza-oss VODKA v0.7.0; on a 32-lane host the two host waves of one console wave both mark).
 
 #include "view_heap_layout.hlsli"
 
@@ -100,7 +103,7 @@ uint view_shift(uint e) { return view_shifts.Load(min(e, 2097151u) << 2u); }
 
 ByteAddressBuffer heap_bab(uint i) { ByteAddressBuffer r = ResourceDescriptorHeap[i]; return r; }
 Buffer<uint> heap_buffer(uint i) { Buffer<uint> r = ResourceDescriptorHeap[i]; return r; }
-RWBuffer<float4> heap_rwbuffer(uint i) { RWBuffer<float4> r = ResourceDescriptorHeap[i]; return r; }
+RWBuffer<uint> heap_rwbuffer(uint i) { RWBuffer<uint> r = ResourceDescriptorHeap[i]; return r; }
 Texture2D<float4> heap_texture(uint i) { Texture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
 Texture2DArray<float4> heap_texture_array(uint i) { Texture2DArray<float4> r = ResourceDescriptorHeap[i]; return r; }
 RWTexture2D<float4> heap_rwtexture(uint i) { RWTexture2D<float4> r = ResourceDescriptorHeap[i]; return r; }
@@ -129,8 +132,9 @@ uint view_dword(uint2 w, uint k) { return heap_bab(w.x).Load((w.y + k) << 2u); }
 float view_float(uint2 w, uint k) { return asfloat(view_dword(w, k)); }
 
 uint typed_x(uint e, uint i) { return heap_buffer(min(e, NULL_SLOT)).Load(min(i, MAX_INDEX)); }
-uint typed_rw_x(uint e, uint i) { return asuint(heap_rwbuffer(min(e, NULL_SLOT))[min(i, MAX_INDEX)].x); }
-void typed_rw_store(uint e, uint i, uint w) { heap_rwbuffer(min(e, NULL_SLOT))[min(i, MAX_INDEX)] = asfloat(uint4(w, w, w, w)); }
+// The tile list is R32_UINT; its coordinates and flags are packed bits.
+uint typed_rw_x(uint e, uint i) { return heap_rwbuffer(min(e, NULL_SLOT))[min(i, MAX_INDEX)]; }
+void mark_tile(uint e, uint i) { InterlockedOr(heap_rwbuffer(min(e, NULL_SLOT))[min(i, MAX_INDEX)], 0x4000u); }
 
 Texture2D<float4> tex(uint e) { return heap_texture(min(e, NULL_SLOT)); }
 Texture2DArray<float4> tex_array(uint e) { return heap_texture_array(min(e, NULL_SLOT)); }
@@ -1543,7 +1547,7 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
                             float pv = fmad(fsub(end_v, ev), jitter, ev);
                             float probe_d = tex(e_0_540).SampleLevel(samp_4, float2(pu, pv), 0.0f).x;
                             if (0.0f > probe_d)
-                                wave_flags[wave_slot] = 1u;
+                                InterlockedOr(wave_flags[wave_slot], 1u);
                         }
 
                         // Save state for post-barrier continuation (steps 4..11).
@@ -1639,7 +1643,6 @@ void main(uint3 group_id : SV_GroupID, uint gi : SV_GroupIndex)
         uint nx = (uint(asfloat(view_dword(wh, 0u))) + 15u) >> 4u;
         uint ny = (uint(asfloat(view_dword(wh, 1u))) + 15u) >> 4u;
         uint i = (nx * (tile_y >> 4u) + (tile_x >> 4u)) + ((ny * nx) << 1u);
-        uint w = typed_rw_x(e_0_780, i) | 0x4000u;
-        typed_rw_store(e_0_780, i, w);
+        mark_tile(e_0_780, i); // 0x7e44-0x7e68: atomic masked update of the packed R32_UINT word.
     }
 }
