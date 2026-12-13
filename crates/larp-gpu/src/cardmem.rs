@@ -251,14 +251,76 @@ pub(crate) fn may_grow(bytes: u64) -> bool {
 /// before its textures and targets are on the card: the fifth is theirs.
 /// With no figures, it may. What was allowed since the frame's look is
 /// counted with the use: a load makes many copies between two looks.
+///
+/// For [`RESET_GRACE`] after a frame reset other than the first (the
+/// player changed the upscaler or its quality mid-game), the line is the
+/// target instead, and the use is taken as it was at the reset: the title
+/// makes its render-size set again while the old one is still released,
+/// so the use is past the budget for seconds (15.3 GB of a 14.4 GB budget)
+/// and, at four fifths, every copy the reset made went to the PC's memory
+/// for the rest of the run (31-33 fps before the change, 19 after; a
+/// restart gave 33 again). `LARP_PLACE_AT_RESET=0` keeps four fifths.
 pub(crate) fn may_place(bytes: u64) -> bool {
     let Some(f) = figures() else { return true };
+    if let Some(at_reset) = after_reset() {
+        let used = f.used.min(at_reset);
+        let may = used + PLACED_SINCE_RESET.load(Relaxed) + bytes <= f.target();
+        if may {
+            PLACED_SINCE_RESET.fetch_add(bytes, Relaxed);
+            PLACED_SINCE.fetch_add(bytes, Relaxed);
+        } else {
+            refused(bytes);
+        }
+        return may;
+    }
     let may = f.used + PLACED_SINCE.load(Relaxed) + bytes <= f.budget / 10 * 8;
     if may {
         PLACED_SINCE.fetch_add(bytes, Relaxed);
+    } else {
+        refused(bytes);
     }
     may
 }
+
+fn refused(bytes: u64) {
+    add(PLACE_REFUSED, 1);
+    add(PLACE_REFUSED_BYTES, bytes);
+}
+
+/// The title's frame reset (`crate::dlss::resetting`): after the first,
+/// copies are placed by the use before it for [`RESET_GRACE`]
+/// ([`may_place`]).
+pub(crate) fn frame_reset() {
+    static OFF: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var("LARP_PLACE_AT_RESET").is_ok_and(|v| v.trim() == "0"));
+    let n = RESETS.fetch_add(1, Relaxed) + 1;
+    if n < 2 || *OFF {
+        return;
+    }
+    let Some(f) = figures() else { return };
+    PLACED_SINCE_RESET.store(0, Relaxed);
+    *GRACE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some((Instant::now(), f.used));
+    tracing::info!(
+        "card memory: frame reset {n} at a use of {} MB of a target of {} MB: for {} s copies of title memory are \
+         placed on the card up to the target, by the use before the reset",
+        f.used >> 20,
+        f.target() >> 20,
+        RESET_GRACE.as_secs()
+    );
+}
+
+/// The use at the last frame reset, while within [`RESET_GRACE`] of it.
+fn after_reset() -> Option<u64> {
+    let g = GRACE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    g.and_then(|(at, used)| (at.elapsed() < RESET_GRACE).then_some(used))
+}
+
+/// How long after a frame reset [`may_place`] goes by the use before it.
+const RESET_GRACE: Duration = Duration::from_secs(20);
+static RESETS: AtomicU64 = AtomicU64::new(0);
+static GRACE: Mutex<Option<(Instant, u64)>> = Mutex::new(None);
+/// The bytes [`may_place`] allowed since the last frame reset.
+static PLACED_SINCE_RESET: AtomicU64 = AtomicU64::new(0);
 
 /// Whether the host copies of the title's alias pool share memory as the
 /// title's resources share pages (`crate::poolheap`): on a card whose
@@ -340,7 +402,11 @@ pub(crate) const OWN_HEAP: usize = 5;
 pub(crate) const PLACED: usize = 6;
 pub(crate) const PLACED_SMALL: usize = 7;
 pub(crate) const PLACED_SMALL_SAVED: usize = 8;
-const COUNTS: usize = 9;
+/// Copies of title memory [`may_place`] sent to the PC's memory, and their
+/// bytes.
+const PLACE_REFUSED: usize = 9;
+const PLACE_REFUSED_BYTES: usize = 10;
+const COUNTS: usize = 11;
 
 static COUNT: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
 
@@ -381,7 +447,8 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
         "; the card's budget: target {} of a budget of {}{}, the use {} it by {}; by class: {classes} (what no pool names \
          is with the required){heaps}; since the last line: {} of {} looks over the target, {} kept textures dropped for \
          it ({} MB), {} textures placed in a heap made past it, {} given a heap of their own; of {} streamed textures \
-         placed {} on 4 KiB, {} MB less than at 64 KiB",
+         placed {} on 4 KiB, {} MB less than at 64 KiB; {} copies of title memory made in the PC's memory for want of \
+         room on the card ({} MB)",
         mb(f.target()),
         mb(f.budget),
         if f.budget < f.system { " (--card-budget)" } else { "" },
@@ -396,6 +463,8 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
         c[PLACED],
         c[PLACED_SMALL],
         mb(c[PLACED_SMALL_SAVED]),
+        c[PLACE_REFUSED],
+        mb(c[PLACE_REFUSED_BYTES]),
     )
 }
 
