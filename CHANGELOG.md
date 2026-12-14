@@ -3,7 +3,7 @@
 What changed in each Jord's Playset release. LarpCity's own changes are in its
 [releases](https://github.com/larpcity/larp/releases).
 
-## v1.0.3 (2026-12-12), on LarpCity v1.3.1
+## v1.0.3 (2026-12-14), on LarpCity v1.3.1
 
 **Shader cache: FULL.** The first start translates and compiles every shader again (slow, once): the new base and
 the new shader switches all change the translation.
@@ -32,8 +32,9 @@ experimental F10 picture rows (film grain, lens flares, field of view) and many 
   (`LARP_UNIFORM_LOADS=1`, on): from [SousaTrashBin](https://github.com/SousaTrashBin/larp) (the second after cool_fox).
 - Cheaper translated shaders, from larp upstream via SousaTrashBin: #5513, #5515, #5516, #5519, #3908.
 - A structured, optimised tiled shadow cascades shader (41 KB instead of 173 KB): jstBRA, larpcity #5603.
-- Hand-written replacements for ten of the game's compute shaders (GI probes, material masks, clouds, the
-  volumetric fog march and others): [VODKA](https://github.com/skuza-oss/vodka) by skuza.
+- Hand-written replacements for eight of the game's compute shaders (GI probes, material masks, clouds and
+  others): [VODKA](https://github.com/skuza-oss/vodka) by skuza. Its two volumetric fog march shaders are left out:
+  they left ghosting on fog and mist indoors and cost about 5 fps.
 - Fewer GPU barriers (eyyun; a depth texture's twin from VODKA), static read-only root descriptors (Vezlin1, #5497),
   and streamed geometry made whole in card memory on 14 GB+ cards (Vezlin1, #5499; `LARP_GEOMETRY_WHOLE=0` keeps
   the old tile mapping).
@@ -42,6 +43,21 @@ experimental F10 picture rows (film grain, lens flares, field of view) and many 
 exact masks, the right depth sign and jitter, and the result kept past the game's own reflection smoothing. The
 heavy ghosting of earlier releases is gone; reflections can look a little soft while the camera moves. It costs
 some fps: `LARP_FSR_RR=` in `user.env` turns it off.
+
+**Picture fixes, from other forks:**
+- Clouds: the game's cloud volume textures are read in the console's thick 3D layout, so clouds are no longer
+  broken or blocky (larpcity #4123, SousaTrashBin).
+- Ray-traced shadows from local lights: no grainy columns or square blocks (larpcity #3958, VODKA 0.7 #468).
+- Sun shadows: the cascade tile list is read with its real format, so no stepped or flickering 16x16 squares
+  (larpcity c90812f2 and eab552ed, VODKA 0.7).
+- Water at night: no bright blue outlines along docks and plants at the water's edge (SousaTrashBin).
+- Smaller ray-tracing and texture fixes: the console sampler's second LOD bias, negative ray TMin, ray extents
+  and cube texture level clamps (SousaTrashBin, larpcity).
+
+**Own:** changing the upscaler or its quality mid-game no longer leaves the frame rate low for the rest of the
+session (on my card 33 fps fell to 19 until a restart). The game remakes its render targets while the old ones
+are still being released, and for those seconds the layer put the game's memory copies in the PC's memory. They
+now go to the card. `LARP_PLACE_AT_RESET=0` keeps the old behaviour.
 
 Each new switch can be turned off on its own in `user.env`; see [the guide](docs/playset.md#7-troubleshooting).
 
