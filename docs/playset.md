@@ -287,16 +287,18 @@ A new install starts with the settings I play with. On the first start, when the
 | HUD → Minimap zoom | 3x | The minimap shows much more of the map around you, so you see turns and areas coming. |
 | HUD → Minimap zoom, expanded | 3x | The same for the zoomed-out minimap (D-pad Down). |
 | Textures → Texture distance, distant | 4 | Sharper textures on distant models. 8 is sharper still, but costs the most card memory. |
-| Textures → Texture upgrades a frame | 10 | Sharp textures arrive sooner, less pop-in. |
+| Textures → Texture upgrades a frame | 20 | Sharp textures arrive sooner, less pop-in. I play with 40 on 16 GB; 20 is safer for 8 GB cards. |
 | Textures → Texture level bias | -0.5 | Finer texture levels farther out: distant leaves stay leaves. If distant foliage shimmers, set it to 0. |
 | Display mode | borderless | Alt-tab without a mode switch. |
 | DualSense triggers | on | Adaptive triggers on a DualSense (USB or Bluetooth). |
+| Menu style | new | The new-look F10 menu, the one with the Controls tab (button icons, controller and mouse rows). The classic text panel is one row away: Menu style, at the end of its first page. |
 
 **Not in the starting settings, set these yourself:**
 
 - **Resolution:** set it to your screen's in F10 (I play at 2560x1440). It applies at the next start.
 - **HDR:** only if your screen does HDR: `LARP_HDR=1` in `user.env`.
-- **Button prompts:** LarpCity's launcher picks them from the controller you use.
+- **Button prompts:** Auto, so they follow what you touched last: key caps after the keyboard or mouse, PlayStation
+  symbols after a DualSense. To pin one style: F10 → Controls → Controller → Button icons.
 - **Object detail distance and Tree quality** (F10 → Textures, Quality) stay at the game's own values. They push
   the line where high detail starts farther out, but on my PC 1.5 and ultra took about a third of the fps
   (33 down to 21-27).

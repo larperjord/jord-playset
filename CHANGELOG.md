@@ -3,6 +3,14 @@
 What changed in each Jord's Playset release. LarpCity's own changes are in its
 [releases](https://github.com/larpcity/larp/releases).
 
+## Unreleased
+
+**Starting settings** (a new install only; an existing one keeps its own, see
+[the guide](docs/playset.md#6-starting-f10-settings)):
+- F10 opens in the new-look menu, which has the Controls tab with the button icons row. On an existing install:
+  F10 → Menu style (the last row of the first page) → new.
+- Texture upgrades a frame 10 → 20: sharp textures arrive sooner after a teleport or at speed.
+
 ## v1.0.3 (2026-12-14), on LarpCity v1.3.1
 
 **Shader cache: FULL.** The first start translates and compiles every shader again (slow, once): the new base and
