@@ -3,7 +3,18 @@
 What changed in each Jord's Playset release. LarpCity's own changes are in its
 [releases](https://github.com/larpcity/larp/releases).
 
-## Unreleased
+## v1.0.4 (2026-12-17), on LarpCity v1.3.1
+
+**Shader cache: kept.** Only one shader is compiled again.
+
+**FSR Ray Regeneration is off now.** Playing with it on, I kept seeing bright flashes on props and car bumpers when
+a scene came into view, and reflections that lagged behind. It also cost about 9 fps standing still (44 → 35 on my
+RX 9070 XT at native 1440p). The game's own reflection filter does the job instead, as on the console.
+`LARP_FSR_RR=1` in `user.env` turns it back on.
+
+**Shadows from lamps and other local lights:** the full shadow pass worked out each tile in two halves and kept only
+one of them, which can show as blocky shadows. Both halves count now. From
+[VODKA](https://github.com/skuza-oss/vodka) PR #2460 by hodenbaer, via VIctory Bogdy v2.4.0 by ByBogdy.
 
 **Starting settings** (a new install only; an existing one keeps its own, see
 [the guide](docs/playset.md#6-starting-f10-settings)):

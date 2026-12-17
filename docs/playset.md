@@ -74,7 +74,7 @@ What the playset adds to LarpCity's `Larp\` folder:
 | `bin\playset.env` | The playset's default switches ([section 4](#4-whats-in-it-in-detail)). |
 | `bin\playset-settings.ini`, `bin\playset-menu_style.ini` | The playset's starting F10 settings, copied into `data\7952987A\` on a new install only ([section 6](#6-starting-f10-settings)). |
 | `bin\shader-replace\` | The replacement shaders built with this `larp.exe`. |
-| `bin\fsr\amd_fidelityfx_denoiser_dx12.dll` | AMD's denoiser (FidelityFX SDK 2.4.0, AMD-signed, the same SDK as LarpCity's other FSR files), for Ray Regeneration (`LARP_FSR_RR`, on in the playset). |
+| `bin\fsr\amd_fidelityfx_denoiser_dx12.dll` | AMD's denoiser (FidelityFX SDK 2.4.0, AMD-signed, the same SDK as LarpCity's other FSR files), for Ray Regeneration (`LARP_FSR_RR`, off in the playset since v1.0.4). |
 | `PLAYSET-BUILD.txt` | Version, base LarpCity version, source commit and the SHA-256 of `larp.exe`. |
 | `PLAYSET-LICENSE.txt` | GPL-3.0. |
 
@@ -228,13 +228,13 @@ translated: switching one off or on rebuilds the shaders at the next start (slow
 | `LARP_AUDIO_LOCK` | `1` | The audio heap stays in RAM: no crackle after long sessions. |
 | `LARP_XMA_PRIORITY` | `2` | The audio decoder runs above the GPU helper threads: no audio stutter on 8-core CPUs. |
 
-### FSR Ray Regeneration (SousaTrashBin), on
+### FSR Ray Regeneration (SousaTrashBin), off
 
-`LARP_FSR_RR=1` (the playset). AMD's denoiser on the game's reflections, in place of the game's own filter. With
+`LARP_FSR_RR=1` in `user.env` turns it on. AMD's denoiser on the game's reflections, in place of the game's own filter. With
 SousaTrashBin's newer fixes it gets every ray's hit distance, exact masks, the right depth sign and camera jitter,
 and its result is kept past the game's own reflection smoothing (`LARP_FSR_RR_BYPASS_TR`, on). That took away the
-heavy ghosting of v1.0.0-v1.0.2, so it's on now. Reflections can still look a little soft while the camera moves
-and sharpen when it stops. It costs some fps. `LARP_FSR_RR=` (empty) in `user.env` turns it off;
+heavy ghosting of v1.0.0-v1.0.2, and v1.0.3 had it on. It's off again since v1.0.4: bright flashes on props and car
+bumpers when a scene comes into view, reflections that lag behind, and about 9 fps on an RX 9070 XT.
 `LARP_FSR_RR_SHARP=1` tries a sharper tuning. The denoiser DLL is in `bin\fsr\`.
 
 Every switch is also in the full [switch reference](environment-variables.md), marked *Jord's Playset*
@@ -253,7 +253,7 @@ LARP_ANISOTROPY=8          # 8x instead of 16x
 LARP_MIP_BIAS=auto         # sharper textures than auto-soft
 LARP_FG_HUDLESS=0          # switch the HUD-less frame generation off
 LARP_FSR_FG_PROXY=         # nothing after = = the playset default is switched off: larp presents frame generation itself
-LARP_FSR_RR=                # Ray Regeneration off
+LARP_FSR_RR=1               # Ray Regeneration on
 ```
 
 Settings that have an F10 row (resolution, upscaler, frame generation, HDR, controls, minimap zoom) are best set
@@ -322,7 +322,7 @@ LarpCity's [troubleshooting guide](troubleshooting-and-crashes.md) covers exit c
 | Uneven pacing with frame generation | Try without AMD's swap chain: `LARP_FSR_FG_PROXY=` and `LARP_ANTILAG2_FG=` (both empty) in `user.env`. |
 | Device removed (`-2005270523`) on AMD | Check that the log lists `AMD driver crash workarounds`. A newer driver may have new programs; report it with the log. |
 | Shimmering textures | `LARP_MIP_BIAS=` (empty) or a smaller number (`-0.5`). |
-| Reflections look noisy, smeared or wrong | `LARP_FSR_RR=` (empty) turns Ray Regeneration off. |
+| Reflections flash, lag or smear | If you turned Ray Regeneration on (`LARP_FSR_RR=1` in `user.env`), take that line out. |
 | Effects missing or broken after updating to v1.0.3 | Turn the new shader switches off one at a time in `user.env`: `LARP_NATIVE_F16=`, `LARP_MESH_WAVE32=`, `LARP_UNIFORM_LOADS=` (then `LARP_SHADER_OPT=`). Each change rebuilds the shaders once. Please report which one it was. |
 | Lower fps or long frames after updating | `LARP_ASYNC_COMPUTE=` (empty) brings async compute back, in case your card does better with it. |
 | Minimap zoom rows do nothing | Only build 1.0.2.1 is supported. The log says `minimap: zoom hook installed` on a supported build. |
@@ -335,7 +335,8 @@ LarpCity's [troubleshooting guide](troubleshooting-and-crashes.md) covers exit c
 - **Phone scrolling with frame generation** looks less grainy with the HUD-less fix, but scrolling text still
   moves at the game's real frame rate. AMD's frame generation takes the HUD from the newest real frame. A next
   step (handing AMD the HUD layer itself) is being looked at.
-- **Ray Regeneration:** reflections can look a little soft while the camera moves (`LARP_FSR_RR=` turns it off).
+- **Ray Regeneration** (off; `LARP_FSR_RR=1` turns it on): bright flashes on props when a scene comes into view, and
+  reflections that lag behind.
 - **The area-name popups** show only the first time you enter an area, as in the game itself. Showing them
   every time is being looked at.
 
