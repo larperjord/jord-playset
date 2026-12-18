@@ -94,7 +94,7 @@ const CAP_IMPAIRED: f32 = 0.90;
 pub const UNCAPPED_IMPAIRED: f32 = 45.0;
 /// The highest cap F10's `Frame rate limit` offers (`larp_game` settings'
 /// `frame_rate` choices): at it, raising the cap is no advice.
-pub const HIGHEST_CAP: u32 = 120;
+pub const HIGHEST_CAP: u32 = 240;
 
 /// `perf_alerts`: when the advisor shows anything outside F9 and F10.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

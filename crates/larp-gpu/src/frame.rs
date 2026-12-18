@@ -184,10 +184,15 @@ impl FrameClock {
         // Adapted from @Anon0ne's #1073. Series S can request 60 Hz for a
         // configured 40 FPS at boot and on later display commits (#1023).
         // The same 60 Hz requests can arrive under a configured cap above 60
-        // (120). Keep that cap instead of falling back to 60 after a commit.
+        // (120, 240). Keep that cap instead of falling back to 60 after a commit.
+        // A cap lowered from 60 in this run (20, 30) holds the same way: the
+        // title goes on asking for the 60 Hz it had past the commit window
+        // (larpcity #3556, fixed there by #3563).
+        let lowered_from_60 = self.live.is_some_and(|live| live.stale == Some(SIXTIETH));
         match (asked_us, self.configured_fps) {
             (16_667, Some(40)) => Duration::from_micros(25_000),
             (16_667, Some(fps)) if fps > 60 => interval_of(fps),
+            (16_667, Some(fps)) if fps > 0 && lowered_from_60 => interval_of(fps),
             (0, _) => SIXTIETH,
             (us, _) => Duration::from_micros(u64::from(us)),
         }
@@ -776,6 +781,30 @@ mod tests {
         clock.apply(Some(120), None, 100);
         assert_eq!(clock.apply_title_interval(33_333, 102), tick);
         assert_eq!(clock.apply_title_interval(33_333, 105), cutscene);
+    }
+
+    #[test]
+    fn a_cap_changed_in_the_run_holds_past_the_window_against_the_stale_60_hz() {
+        let mut clock = FrameClock::default();
+        clock.apply_title_interval(16_667, 90);
+        clock.apply(Some(30), None, 100);
+        let thirty = Duration::from_micros(33_333);
+        assert_eq!(clock.apply_title_interval(16_667, 104), thirty);
+        // Past the commit window the cap still holds against the stale ask.
+        assert_eq!(clock.apply_title_interval(16_667, 105), thirty);
+        assert_eq!(clock.apply_title_interval(16_667, 500), thirty);
+        // The title's own slower requests (a cutscene) still take effect.
+        assert_eq!(clock.apply_title_interval(50_000, 600), Duration::from_millis(50));
+
+        // 240 holds against the 60 Hz requests as 120 does.
+        let mut clock = FrameClock::default();
+        clock.apply_title_interval(16_667, 90);
+        clock.apply(Some(240), None, 100);
+        assert_eq!(clock.apply_title_interval(16_667, 105), interval_of(240));
+        assert_eq!(clock.apply_title_interval(16_667, 500), Duration::from_micros(4_167));
+        // Back to 60 the override ends.
+        clock.apply(Some(60), None, 501);
+        assert_eq!(clock.apply_title_interval(16_667, 600), SIXTIETH);
     }
 
     #[test]

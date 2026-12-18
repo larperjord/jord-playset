@@ -581,7 +581,7 @@ pub const SETTINGS: &[Setting] = &[
         // target interval and the game timer's least step from it at
         // every apply.
         target: field(0x660, Kind::U32),
-        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0)],
+        choices: &[c("20", 20.0), c("30", 30.0), c("40", 40.0), c("60", 60.0), c("120", 120.0), c("240", 240.0)],
         when: When::Now,
         env: Some("LARP_FRAME_RATE"),
     },
@@ -1112,12 +1112,12 @@ mod tests {
     }
 
     #[test]
-    fn frame_rate_offers_120_as_a_u32_cap_with_matching_text() {
+    fn frame_rate_offers_120_and_240_as_u32_caps_with_matching_text() {
         let def = SETTINGS.iter().find(|s| s.key == "frame_rate").unwrap();
         assert_eq!(def.target, Target::Field { at: 0x660, kind: Kind::U32 });
         assert_eq!(def.env, Some("LARP_FRAME_RATE"));
         let caps: Vec<_> = def.choices.iter().map(|c| (c.text, c.value)).collect();
-        assert_eq!(caps, [("20", 20.0), ("30", 30.0), ("40", 40.0), ("60", 60.0), ("120", 120.0)]);
+        assert_eq!(caps, [("20", 20.0), ("30", 30.0), ("40", 40.0), ("60", 60.0), ("120", 120.0), ("240", 240.0)]);
         for c in def.choices {
             assert_eq!(c.text.parse::<f64>().unwrap(), c.value);
             assert_eq!(c.value.fract(), 0.0);
