@@ -62,6 +62,8 @@ const RECORD: usize = 32;
 const RUNTIME_ONLY: &[&str] = &[
     // Whether streamed geometry is committed whole (`sparse`): buffers' memory, no pipeline.
     "LARP_GEOMETRY_WHOLE",
+    // The heap samplers' anisotropy floor (`sampler`): descriptors, not pipelines.
+    "LARP_ANISOTROPY",
     // The view-age switch (`texevents`): whether a streamed texture's view
     // is made ahead and its slot held, or the young ones only counted. It
     // is read at record time and reaches no pipeline's description, so an
