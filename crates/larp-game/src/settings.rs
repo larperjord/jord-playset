@@ -22,9 +22,37 @@ pub enum Kind {
     F32,
 }
 
+/// The minimap's two states, each with a zoom of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MinimapView {
+    /// The minimap as it shows in play.
+    Normal,
+    /// The minimap the title zooms out for a while (D-pad Down).
+    Expanded,
+}
+
+/// How much more of the map shows, a factor on the minimap's width:
+/// below 1 closer, above 1 further out; 1 the title's own (the default, so
+/// F10's stepper passes through it).
+const MINIMAP_ZOOM: &[Choice] = &[
+    c("0.75x", 0.75),
+    c("0.9x", 0.9),
+    c("1x", 1.0),
+    c("1.1x", 1.1),
+    c("1.25x", 1.25),
+    c("1.5x", 1.5),
+    c("1.75x", 1.75),
+    c("2x", 2.0),
+    c("2.5x", 2.5),
+    c("3x", 3.0),
+];
+
 /// What an option sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
+    /// How much more of the map the minimap shows in one view, a factor on
+    /// its width (`larp_hle::minimap`, build 1.0.2.1).
+    MinimapZoom(MinimapView),
     /// A field of the title's settings block, at this offset.
     Field { at: usize, kind: Kind },
     /// The render size while an upscaler of ours answers the title's, as
@@ -132,6 +160,7 @@ impl Target {
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
             Target::FirstPersonFov => Some("game"),
+            Target::MinimapZoom(_) => Some("1x"),
             Target::ScreenEffect(_) => Some("on"),
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("off"),
@@ -167,6 +196,7 @@ impl Target {
             | Target::TextureDetail
             | Target::FirstPerson
             | Target::FirstPersonFov
+            | Target::MinimapZoom(_)
             | Target::ScreenEffect(_)
             | Target::DisplayMode
             | Target::Hdr
@@ -771,6 +801,26 @@ pub const SETTINGS: &[Setting] = &[
         env: None,
     },
     Setting {
+        key: "minimap_zoom",
+        page: Page::Picture,
+        label: "Minimap zoom",
+        about: "How much of the map the minimap shows in play: 1.5x shows half as much again across (further out), 0.75x closer. 1x (the default) is the game's own. Game build 1.0.2.1 only.",
+        target: Target::MinimapZoom(MinimapView::Normal),
+        choices: MINIMAP_ZOOM,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "minimap_zoom_expanded",
+        page: Page::Picture,
+        label: "Minimap zoom, expanded",
+        about: "How much of the map the minimap shows while the game has zoomed it out (D-pad Down, the Down arrow key), on top of its own zoom-out. 1x (the default) is the game's own. Game build 1.0.2.1 only.",
+        target: Target::MinimapZoom(MinimapView::Expanded),
+        choices: MINIMAP_ZOOM,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
         key: "vignette",
         page: Page::Picture,
         label: "Vignette",
@@ -1220,6 +1270,18 @@ mod tests {
             assert!(def.choices.iter().any(|c| c.text == default), "{key}");
             assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only(), "{key}");
             assert!(def.label.len() < 32 && lines(def.about, 74) <= 2, "{key}");
+        }
+    }
+
+    #[test]
+    fn both_minimap_views_have_a_live_zoom_that_defaults_to_the_titles_own() {
+        for (key, view) in [("minimap_zoom", MinimapView::Normal), ("minimap_zoom_expanded", MinimapView::Expanded)] {
+            let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
+            assert_eq!((def.page, def.target, def.when, def.env), (Page::Picture, Target::MinimapZoom(view), When::Now, None));
+            assert_eq!(def.target.layer_default(), Some("1x"), "{key}");
+            assert!(def.choices.iter().any(|c| c.text == "1x" && c.value == 1.0), "{key}");
+            assert!(def.choices.windows(2).all(|w| w[0].value < w[1].value), "{key}");
+            assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only(), "{key}");
         }
     }
 

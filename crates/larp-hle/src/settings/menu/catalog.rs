@@ -51,7 +51,7 @@ const fn group(title: &'static str, items: &'static [Item]) -> Group {
 pub(super) fn groups(tab: Tab) -> &'static [Group] {
     match tab {
         Tab::Graphics => &[IMAGE, SMOOTHNESS, DETAIL, EFFECTS, EXPERIMENTAL],
-        Tab::Display => &[SCREEN, BRIGHTNESS, CAMERA, OVERLAYS],
+        Tab::Display => &[SCREEN, BRIGHTNESS, CAMERA, MINIMAP, OVERLAYS],
         Tab::Controls => CONTROLS,
         Tab::KeyBindings => BINDINGS,
         Tab::Advanced => &[RENDERING, OVERRIDES, SHADOWS, LIGHTING, WATER, TEXTURES, WORLD],
@@ -262,6 +262,14 @@ options! {
         "first_person_fov" => row("First-person field of view",
             "How wide the view is, measured horizontally at 16:9. Zoom still works.")
             .slider().when(|v| v("first_person") > 0.0),
+    }
+    MINIMAP("Minimap") {
+        "minimap_zoom" => row("Minimap zoom",
+            "How much of the map the minimap shows. Above 1x shows more of it, below 1x less. \
+             Requires game version 1.0.2.1."),
+        "minimap_zoom_expanded" => row("Expanded minimap zoom",
+            "The same for the minimap the game zooms out with D-pad Down or the Down arrow key, on top of \
+             its own zoom-out. Requires game version 1.0.2.1."),
     }
     OVERLAYS("Overlays") {
         "panel_scale" => row("Performance overlay size",
