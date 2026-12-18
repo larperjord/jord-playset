@@ -612,6 +612,10 @@ mod sampler {
     struct FrameGen {
         each: u32,
         xess: Option<u32>,
+        /// AMD's frame-generation swap chain (`LARP_FSR_FG_PROXY`): like
+        /// XeSS's, it presents the generated frames itself, so our presents
+        /// are only the title's; the pictures it shows for each.
+        amd: Option<u32>,
         running: Option<crate::dlssfg::Generator>,
     }
 
@@ -620,12 +624,19 @@ mod sampler {
             Self {
                 each: crate::dlssfg::generated_each(),
                 xess: crate::xefg::status().map(|(_, shown_each)| shown_each),
+                amd: crate::fsrfg::proxy_status().map(|(_, shown_each)| shown_each),
                 running: crate::dlssfg::running(),
             }
         }
 
         fn on(self) -> bool {
-            self.each > 0 || self.xess.is_some()
+            self.each > 0 || self.xess.is_some() || self.amd.is_some()
+        }
+
+        /// The pictures a proxy swap chain shows for each of our presents
+        /// (XeSS's or AMD's); 1 where our presents already count them.
+        fn shown_each(self) -> u32 {
+            self.xess.or(self.amd).unwrap_or(1)
         }
 
         /// What presents the frames: XeSS's proxy swap chain, else the
@@ -634,6 +645,8 @@ mod sampler {
         fn backend(self) -> &'static str {
             if self.xess.is_some() {
                 "XeSS"
+            } else if self.amd.is_some() {
+                "FSR"
             } else {
                 self.running.map_or("", crate::dlssfg::Generator::name)
             }
@@ -680,10 +693,11 @@ mod sampler {
             if !fg.on() || t1 <= t0 {
                 return None;
             }
-            // XeSS's proxy presents once per game frame and reports how
-            // many pictures it shows. Other backends already count them.
+            // XeSS's proxy (and AMD's, `LARP_FSR_FG_PROXY`) presents once per
+            // game frame and reports how many pictures it shows. Other
+            // backends already count them.
             let rate = (c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64();
-            frame_generation(fg.backend(), rate * f64::from(fg.xess.unwrap_or(1)), title)
+            frame_generation(fg.backend(), rate * f64::from(fg.shown_each()), title)
         }
 
         fn view(&self) -> PerfView {
@@ -848,6 +862,7 @@ mod sampler {
             let dlss = FrameGen { each: 1, running: Some(Generator::Dlss), ..off };
             let fsr = FrameGen { each: 1, running: Some(Generator::Fsr), ..off };
             let xess = FrameGen { xess: Some(2), ..dlss };
+            let amd = FrameGen { amd: Some(2), ..off };
             for size in [Size::Simple, Size::Full] {
                 let mut s = Sampler::new(size as u32, at);
                 s.minute.extend([10.0; 100]);
@@ -872,6 +887,10 @@ mod sampler {
                 assert!(paused.frame_generation.is_none());
                 assert_eq!(s.view_with(xess, None).frame_generation, Some(FrameGeneration {
                     backend: "XeSS".into(), fps: 200.0, ratio: 2.0,
+                }));
+                // So does AMD's frame-generation swap chain (`LARP_FSR_FG_PROXY`).
+                assert_eq!(s.view_with(amd, None).frame_generation, Some(FrameGeneration {
+                    backend: "FSR".into(), fps: 200.0, ratio: 2.0,
                 }));
             }
         }

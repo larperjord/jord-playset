@@ -463,6 +463,11 @@ impl Config {
         let fg = if let Some((_, each)) = crate::xefg::status() {
             settings.frame_generator = "xess".into();
             each
+        } else if let Some((_, each)) = crate::fsrfg::proxy_status() {
+            // AMD's frame-generation swap chain (`LARP_FSR_FG_PROXY`) presents
+            // the generated frames itself, as Intel's does.
+            settings.frame_generator = "fsr".into();
+            each
         } else {
             if let Some(generator) = crate::dlssfg::running() {
                 settings.frame_generator = generator.name().to_ascii_lowercase();
@@ -1045,7 +1050,9 @@ fn gather(fps: Option<f32>) -> AdvisorSample {
         cap: Some(FRAME_CAP.load(Ordering::Relaxed)).filter(|&c| c > 0),
         neural_rendering: crate::dlss::nr::asked(),
         ray_reconstruction: crate::rr::ready() && crate::rr::switching(false),
-        frame_generation: crate::dlssfg::generated_each() > 0 || crate::xefg::status().is_some(),
+        frame_generation: crate::dlssfg::generated_each() > 0
+            || crate::xefg::status().is_some()
+            || crate::fsrfg::proxy_status().is_some(),
         upscaling: crate::dlss::on(),
     }
 }
