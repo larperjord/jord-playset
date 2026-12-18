@@ -18044,6 +18044,9 @@ fn present_max_inflight_waits_for_oldest_unfinished_flight_in_reused_slots() {
 
 struct Presenter {
     swap_chain: IDXGISwapChain3,
+    /// AMD's frame-generation swap chain (`LARP_FSR_FG_PROXY=1`), when it
+    /// presents: `swap_chain` is its. After `swap_chain`: released after it.
+    fsr_proxy: Option<crate::fsrfg::Proxy>,
     width: u32,
     height: u32,
     format: DXGI_FORMAT,
@@ -18807,6 +18810,9 @@ impl Host {
             let alive = unsafe { windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(p.hwnd)).as_bool() };
             if !alive {
                 let hwnd = p.hwnd;
+                if let Some(proxy) = &mut p.fsr_proxy {
+                    proxy.disable(&p.swap_chain);
+                }
                 finish_window_loss(presenter, &WINDOW_LOST, || window_gone(hwnd));
                 return None;
             }
@@ -18819,6 +18825,10 @@ impl Host {
             invalidate_target_views();
             crate::dlssfg::before_resize();
             crate::framewarp::before_resize();
+            // AMD's swap chain generates nothing into the buffers made again.
+            if let Some(proxy) = &mut p.fsr_proxy {
+                proxy.disable(&p.swap_chain);
+            }
             // SAFETY: no back buffer is held; every submission was waited for.
             let resized = unsafe {
                 p.swap_chain
@@ -18975,6 +18985,14 @@ impl Host {
                     crate::planes::record(self, list, &back, size, format, &plane.0.texture, plane.1, true);
                 }
             }
+            // AMD's frame-generation swap chain (`LARP_FSR_FG_PROXY`): this
+            // frame's preparation on this list, which runs before the present
+            // that generates; the picture before the interface planes, while
+            // it is still a copy's source here, is the colour without them.
+            if let Some(proxy) = p.fsr_proxy.as_mut() {
+                let hudless = (drawn && sl_warped.is_none() && direct_warped.is_none()).then_some(texture);
+                proxy.before_present(list, &p.swap_chain, size, format, hudless);
+            }
 
             let diagnostic_composed = diagnostic_capture && drawn && !crate::capture::scene_only();
             let composed_capture = (diagnostic_composed || photo.is_some())
@@ -19051,6 +19069,9 @@ impl Host {
                 if xefg {
                     crate::xefg::after_present();
                 }
+                if let Some(proxy) = p.fsr_proxy.as_mut() {
+                    proxy.after_present();
+                }
                 if flown != 0 {
                     present_ahead(flown, air, called.elapsed());
                 }
@@ -19089,9 +19110,11 @@ impl Host {
             let plain = factory.clone();
             // Intel's XeSS frame generation swap chain when requested (`LARP_XESS_FG=2..4`);
             // otherwise Streamline's factory proxy, else our plain swap chain.
+            let mut streamline_factory = false;
             if !crate::xefg::on() {
                 if let Some(proxy) = crate::streamline::upgrade_factory(&factory) {
                     factory = proxy;
+                    streamline_factory = true;
                 }
             }
             // Presents that the screen's refresh does not hold, where the
@@ -19143,10 +19166,14 @@ impl Host {
                 Flags: swap_chain_flags().0 as u32,
                 ..Default::default()
             };
+            let mut fsr_proxy = None;
             let swap_chain = if let Some(intel) =
                 crate::xefg::swap_chain(&factory, &self.device, &self.queues[crate::queues::GRAPHICS], hwnd, &desc)
             {
                 intel
+            } else if let Some((amd, proxy)) = self.fsr_proxy_swap_chain(&factory, streamline_factory, hwnd, &desc) {
+                fsr_proxy = Some(proxy);
+                amd
             } else {
                 factory
                     .CreateSwapChainForHwnd(&self.queues[crate::queues::GRAPHICS], hwnd, &desc, None, None)?
@@ -19212,6 +19239,7 @@ impl Host {
             self.log_video_memory("right after the swap chain is made");
             Ok(Presenter {
                 swap_chain,
+                fsr_proxy,
                 width,
                 height,
                 format,
@@ -19220,6 +19248,47 @@ impl Host {
                 hwnd,
                 meter: Meter::new(),
             })
+        }
+    }
+}
+
+impl Host {
+    /// AMD's frame-generation swap chain for `hwnd` in place of a plain one
+    /// (`LARP_FSR_FG_PROXY=1`, from SousaTrashBin/larp): FSR frame generation
+    /// is then dispatched and paced by AMD's own present
+    /// ([`crate::fsrfg::Proxy`]). On an AMD card, and only when neither
+    /// Intel's (`crate::xefg`) nor Streamline's factory is in use. `None`:
+    /// the caller makes its own.
+    fn fsr_proxy_swap_chain(
+        &self,
+        factory: &IDXGIFactory2,
+        streamline_factory: bool,
+        hwnd: HWND,
+        desc: &DXGI_SWAP_CHAIN_DESC1,
+    ) -> Option<(IDXGISwapChain3, crate::fsrfg::Proxy)> {
+        if !crate::fsrfg::proxy_requested() || crate::xefg::on() {
+            return None;
+        }
+        if streamline_factory || !larp_shader::emit::host_is_amd() {
+            tracing::warn!(
+                streamline = streamline_factory,
+                "FSR frame generation: LARP_FSR_FG_PROXY asks for AMD's swap chain, which is made on an AMD card \
+                 without Streamline only; using the layer's presentation"
+            );
+            return None;
+        }
+        let made = factory.cast::<windows::Win32::Graphics::Dxgi::IDXGIFactory>().map_err(|e| e.to_string()).and_then(|factory| {
+            crate::fsrfg::Proxy::make(&factory, &self.device, &self.queues[crate::queues::GRAPHICS], hwnd, desc)
+        });
+        match made {
+            Ok(made) => {
+                tracing::info!("FSR frame generation: AMD's frame-generation swap chain presents (LARP_FSR_FG_PROXY)");
+                Some(made)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "FSR frame generation: AMD swap chain unavailable; using the layer's presentation");
+                None
+            }
         }
     }
 }

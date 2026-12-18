@@ -344,6 +344,14 @@ pub fn status() -> String {
         return "Needs the layer's upscaler (DLSS or FSR) on.".to_owned();
     }
     let count = asked.min(most);
+    if generator == Generator::Fsr && crate::fsrfg::proxy_presents() {
+        let version = crate::fsrfg::proxy_version().unwrap_or_else(fsr_version);
+        return if crate::fsrfg::proxy_generating() {
+            format!("FSR generates 1 to each frame (2x) on AMD's swap chain, which paces them (LARP_FSR_FG_PROXY), by {version}.")
+        } else {
+            "FSR on AMD's swap chain (LARP_FSR_FG_PROXY): waiting for the upscaler's frames.".to_owned()
+        };
+    }
     let active = (running(), generated_each()) == (Some(generator), count);
     if generator == Generator::Dlss {
         return dlss_status(asked, most, active.then(|| SL_PRESENTS.load(Relaxed)));
@@ -749,7 +757,23 @@ fn wants_inputs() -> bool {
 }
 
 fn shared_inputs() -> bool {
-    crate::xefg::presents() || crate::framewarp::wants_inputs() || crate::dlss::nr::epoch() != 0
+    crate::xefg::presents() || fsr_proxy_wanted() || crate::framewarp::wants_inputs() || crate::dlss::nr::epoch() != 0
+}
+
+/// FSR frame generation is asked for while AMD's frame-generation swap chain
+/// presents (`crate::fsrfg::Proxy`): it, not the layer's presenting side, generates.
+pub(crate) fn fsr_proxy_wanted() -> bool {
+    crate::fsrfg::proxy_presents() && {
+        let (generator, count) = wanted();
+        generator == Generator::Fsr && count != 0
+    }
+}
+
+/// A frame AMD's swap chain generated (`crate::fsrfg`'s generation callback):
+/// counted, and seen by F10 as FSR generating one to each frame (2x).
+pub(crate) fn amd_generated() {
+    GENERATED[Generator::Fsr.index()].fetch_add(1, Relaxed);
+    OBSERVED.shown(Backend::Fsr, 2);
 }
 
 fn capture_epoch() -> Option<u64> {
@@ -1073,6 +1097,50 @@ pub(crate) fn take_for_xefg() -> Option<XefgInputs> {
     })
 }
 
+/// What AMD's frame-generation swap chain (`crate::fsrfg::Proxy`) takes of the
+/// frame the title presents next.
+pub(crate) struct FsrProxyInputs {
+    pub(crate) depth: ID3D12Resource,
+    pub(crate) vectors: ID3D12Resource,
+    /// The share of the copies: kept until the present's list and AMD's
+    /// generation have run.
+    pub(crate) hold: Box<dyn std::any::Any + Send>,
+    pub(crate) render: [u32; 2],
+    pub(crate) jitter: [f32; 2],
+    pub(crate) vectors_scale: [f32; 2],
+    pub(crate) planes: [f32; 2],
+    pub(crate) fov: f32,
+    pub(crate) reset: bool,
+    pub(crate) depth_inverted: bool,
+    pub(crate) vectors_jittered: bool,
+    pub(crate) vectors_at_output: bool,
+    /// The camera's right, up and forward axes and position in the world;
+    /// none: the title's viewport record is not its upscaler's camera.
+    pub(crate) axes: Option<[[f32; 3]; 4]>,
+}
+
+/// The inputs of the last frame submitted, taken, for AMD's swap chain. Our
+/// copies rest in [`INPUT_REST`] between lists.
+pub(crate) fn take_for_fsr_proxy() -> Option<FsrProxyInputs> {
+    let i = take_submitted()?;
+    let axes = i.camera.as_ref().and_then(|c| View::of(c, &i)).map(|v| v.axes());
+    Some(FsrProxyInputs {
+        depth: i.copies.depth.clone(),
+        vectors: i.copies.vectors.clone(),
+        hold: Box::new(i.copies.clone()),
+        render: i.render,
+        jitter: i.jitter,
+        vectors_scale: i.vectors_scale,
+        planes: i.planes,
+        fov: i.fov,
+        reset: i.reset,
+        depth_inverted: i.depth_inverted,
+        vectors_jittered: i.vectors_jittered,
+        vectors_at_output: i.vectors_at_output,
+        axes,
+    })
+}
+
 /// Takes the submitted upscaler depth + camera inputs for Reflex 2 Frame Warp
 /// when frame generation is not consuming them.
 pub(crate) fn take_for_framewarp() -> Option<crate::framewarp::WarpFrameInputs> {
@@ -1248,7 +1316,7 @@ struct Made {
 
 /// FSR's context, AMD's runtime's, and what it was made for.
 struct Feature {
-    context: crate::fsrfg::Context,
+    context: Arc<crate::fsrfg::Context>,
     made_for: Made,
 }
 
@@ -1756,7 +1824,7 @@ fn make_feature(made: Made) -> Option<Feature> {
         }
     };
     memory("right before the frame generation feature is made");
-    let context = crate::fsrfg::Context::make([picture.0, picture.1], DXGI_FORMAT(picture.2), render, made.flags);
+    let context = crate::fsrfg::Context::make([picture.0, picture.1], DXGI_FORMAT(picture.2), render, made.flags, false);
     memory("right after the frame generation feature is made");
     let context = match context {
         Ok(context) => context,
@@ -1780,7 +1848,7 @@ fn make_feature(made: Made) -> Option<Feature> {
         card_memory_mb = context.memory / (1 << 20),
         "FSR frame generation: context made"
     );
-    Some(Feature { context, made_for: made })
+    Some(Feature { context: Arc::new(context), made_for: made })
 }
 
 /// A plane the title lays over its picture (a title texture's host copy)
@@ -1967,6 +2035,11 @@ pub(crate) fn present(
     if crate::xefg::presents() {
         return false;
     }
+    // AMD's frame-generation swap chain (`LARP_FSR_FG_PROXY=1`) generates and
+    // paces at the host's own present (`crate::fsrfg::Proxy`).
+    if crate::fsrfg::proxy_presents() {
+        return false;
+    }
     let target = wanted();
     let next = selected(target);
     // Resolve the old owner before starting another. Both inactive sides
@@ -2135,8 +2208,8 @@ pub(crate) fn present(
                     swap_chain,
                     depth: &inputs.copies.depth,
                     vectors: &inputs.copies.vectors,
-                    picture: &pictures.kept,
-                    output: &pictures.generated[0],
+                    picture: Some(&pictures.kept),
+                    output: Some(&pictures.generated[0]),
                     size,
                     format,
                     render: inputs.render,
@@ -2150,8 +2223,9 @@ pub(crate) fn present(
                     up,
                     right,
                     forward,
+                    hudless: None,
                 };
-                failure = feature.context.generate(list, &frame).err();
+                failure = feature.context.generate(list, &frame, None).err();
                 let to_show: Vec<_> = pictures
                     .generated
                     .iter()

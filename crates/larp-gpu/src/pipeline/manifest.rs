@@ -64,6 +64,11 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_GEOMETRY_WHOLE",
     // The heap samplers' anisotropy floor (`sampler`): descriptors, not pipelines.
     "LARP_ANISOTROPY",
+    // AMD's frame-generation swap chain and the FidelityFX versions it and
+    // FSR frame generation are made with (`fsrfg`): presentation, no pipeline.
+    "LARP_FSR_FG_PROXY",
+    "LARP_FSR_FG_VERSION",
+    "LARP_FSR_FG_SWAPCHAIN_VERSION",
     // The view-age switch (`texevents`): whether a streamed texture's view
     // is made ahead and its slot held, or the young ones only counted. It
     // is read at record time and reaches no pipeline's description, so an
