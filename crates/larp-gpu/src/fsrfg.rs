@@ -42,7 +42,7 @@ use std::time::Instant;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_FENCE_FLAG_NONE, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC,
+    D3D12_FENCE_FLAG_NONE, D3D12_RESOURCE_DESC,
     D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST,
     D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, ID3D12CommandQueue,
     ID3D12Device, ID3D12Fence, ID3D12GraphicsCommandList, ID3D12Resource,
@@ -695,7 +695,6 @@ pub(crate) struct Proxy {
     /// The swap chain made (AMD's), for turning generation off at the end.
     chain: Option<IDXGISwapChain3>,
     queue: ID3D12CommandQueue,
-    device: ID3D12Device,
     /// The effect configured on the swap chain and the frame it was last
     /// configured for: kept alive until AMD's presenter is done with it.
     configured: Option<(Arc<Context>, u64)>,
@@ -775,7 +774,6 @@ impl Proxy {
             handle,
             chain: None,
             queue: queue.clone(),
-            device: device.clone(),
             configured: None,
             feature: None,
             refused: None,
@@ -968,21 +966,9 @@ impl Proxy {
                     Flags: D3D12_RESOURCE_FLAG_NONE,
                     ..Default::default()
                 };
-                let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
-                let mut made: Option<ID3D12Resource> = None;
-                // SAFETY: plain object creation.
-                unsafe {
-                    self.device.CreateCommittedResource(
-                        &heap,
-                        D3D12_HEAP_FLAG_NONE,
-                        &desc,
-                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                        None,
-                        &mut made,
-                    )
-                }
-                .ok()?;
-                self.hudless.push((made?, 0));
+                // (Counted with frame generation's textures.)
+                let made = crate::dlssfg::texture(&desc, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE)?;
+                self.hudless.push((made, 0));
                 self.hudless.len() - 1
             }
             None => return None,

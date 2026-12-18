@@ -13047,6 +13047,91 @@ impl State {
         out
     }
 
+    /// With FSR frame generation (`crate::hudless`), before a draw into one
+    /// colour target without depth: if the target is one the title
+    /// presents, the draw is told there, where the colour without the
+    /// interface is copied in front of the title's interface composite.
+    /// `triangle`: one triangle, one instance (the composite's shape).
+    /// Only copies and barriers are recorded; the target is moved back to
+    /// the layout the draw's own preparation finds it in.
+    fn before_shown_target(&self, list: &HostList, triangle: bool) {
+        if self.depth_view.is_some() {
+            return;
+        }
+        let [record] = self.target_views.as_slice() else {
+            return;
+        };
+        let Some(p) = crate::pipeline::peek_host_pipeline(self.pipeline as This) else {
+            return;
+        };
+        if p.compute || p.mesh {
+            return;
+        }
+        #[cfg(feature = "diagnostics")]
+        let reads = || self.reads(false);
+        #[cfg(not(feature = "diagnostics"))]
+        let reads = Vec::new;
+        crate::hudless::before_target_draw(list, record.resource, p, triangle, &reads, &|size| self.full_size_input(size));
+    }
+
+    /// The one 2D texture of `size` the bound pipeline's stages read through
+    /// a table, if there is exactly one (`crate::hudless`: the picture the
+    /// title's last pass grades).
+    fn full_size_input(&self, size: [u32; 2]) -> Option<This> {
+        let p = crate::pipeline::peek_host_pipeline(self.pipeline as This)?;
+        let roots = self.roots_ref(false);
+        let mut found = None;
+        for stage in &p.stages {
+            for u in &stage.translated().used {
+                if u.kind != ResourceType::Srv || u.root != RootType::Table {
+                    continue;
+                }
+                let Some(Root::Table(table)) = roots.get(usize::from(u.slot)) else { continue };
+                let handle = table + u64::from(u.table_offset_dwords) * 4;
+                let Some(View::Shader(r, _)) = crate::descriptor::view(handle) else { continue };
+                let Some(texture) = crate::resource::host_resource(r as This) else { continue };
+                // SAFETY: a live resource.
+                let d = unsafe { texture.GetDesc() };
+                if d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || [d.Width as u32, d.Height] != size {
+                    continue;
+                }
+                if found.is_some_and(|f| f != r) {
+                    return None;
+                }
+                found = Some(r);
+            }
+        }
+        found.map(|r| r as This)
+    }
+
+    /// With FSR frame generation, after a draw of the title's last pass
+    /// (`crate::hudless::is_final`): the same draw, with the title's own
+    /// pipeline and bindings, again into a texture of ours with the picture
+    /// it grades swapped for this frame's copy without the interface
+    /// (`crate::hudless::regrade_begin`), then the title's targets set again.
+    fn after_shown_draw(&mut self, list: &HostList, count: u32, instances: u32, from: u32, first_instance: u32) {
+        if self.depth_view.is_some() || self.target_views.len() != 1 {
+            return;
+        }
+        let Some(p) = crate::pipeline::peek_host_pipeline(self.pipeline as This) else { return };
+        if !crate::hudless::is_final(p) {
+            return;
+        }
+        let Some(host) = crate::host::host() else { return };
+        let Some(regrade) = crate::hudless::regrade_begin(list, self.target_views[0].resource) else { return };
+        // (the title's own view of its target: the same format the pipeline draws in)
+        let desc = self.target_views.first().and_then(|record| record.desc());
+        let rtv = host.rtv(0, Some(&regrade.out), desc.as_ref());
+        // SAFETY: an open list with the pass's state set; ours is a render
+        // target of the presented texture's size and format.
+        unsafe {
+            list.list.OMSetRenderTargets(1, Some(&rtv), false, None);
+            list.list.DrawInstanced(count, instances, from, first_instance);
+        }
+        crate::hudless::regrade_end(list, regrade);
+        self.targets_viewed(list);
+    }
+
     pub(crate) fn draw(
         &mut self,
         list: &HostList,
@@ -13060,6 +13145,9 @@ impl State {
         }
         #[cfg(feature = "diagnostics")]
         self.trace("draw", vertices, first);
+        if crate::hudless::wanted() {
+            self.before_shown_target(list, vertices == 3 && instances == 1);
+        }
         let prepared = self.prepare_for(list, false);
         let ready = prepared.is_some();
         // Zero-GS rectangle pipelines expand counts `3 -> 6` directly into a
@@ -13105,6 +13193,9 @@ impl State {
                 list.list
                     .DrawInstanced(count, instances, from, first_instance)
             };
+            if crate::hudless::wanted() && count == 3 && instances == 1 {
+                self.after_shown_draw(list, count, instances, from, first_instance);
+            }
             #[cfg(feature = "diagnostics")]
             crate::passrec::after(list, recorded);
             #[cfg(feature = "diagnostics")]
@@ -13242,6 +13333,9 @@ impl State {
         }
         #[cfg(feature = "diagnostics")]
         self.trace("indexed", indices, first);
+        if crate::hudless::wanted() {
+            self.before_shown_target(list, false);
+        }
         let draw = resolve_indexed(self.topology, || {
             Self::direct_pipeline(self.pipeline as This, false).map(|p| (p, p.rects))
         });

@@ -686,7 +686,7 @@ fn describe(texture: &ID3D12Resource) -> (D3D12_RESOURCE_DESC, (u64, u32, i32)) 
 }
 
 /// A texture of ours like `desc`, in `state`.
-fn texture(desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) -> Option<ID3D12Resource> {
+pub(crate) fn texture(desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) -> Option<ID3D12Resource> {
     let host = crate::host::host()?;
     let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
     let mut made: Option<ID3D12Resource> = None;
@@ -767,6 +767,12 @@ pub(crate) fn fsr_proxy_wanted() -> bool {
         let (generator, count) = wanted();
         generator == Generator::Fsr && count != 0
     }
+}
+
+/// FSR frame generation that takes the colour without the interface
+/// (`crate::hudless`) runs: the layer's own, or AMD's swap chain's.
+pub(crate) fn takes_hudless() -> bool {
+    (running() == Some(Generator::Fsr) && generated_each() != 0) || fsr_proxy_wanted()
 }
 
 /// A frame AMD's swap chain generated (`crate::fsrfg`'s generation callback):
@@ -2028,6 +2034,7 @@ pub(crate) fn present(
     window: [u32; 2],
     format: DXGI_FORMAT,
     plain: bool,
+    hudless: Option<&crate::hudless::Hudless>,
 ) -> bool {
     let arrival = Instant::now();
     crate::framewarp::finish_direct(host);
@@ -2166,6 +2173,13 @@ pub(crate) fn present(
     let mut failure: Option<String> = None;
     let swap_chain = p.swap_chain.as_raw();
     let frame_ms = step.as_secs_f32() * 1000.0;
+    // The colour without the interface (`crate::hudless`), where the
+    // interface is no plane of the present, of the picture's size and format.
+    let hudless = hudless.filter(|h| {
+        // SAFETY: a live texture.
+        let d = unsafe { h.texture.GetDesc() };
+        over.is_empty() && [d.Width as u32, d.Height] == size && d.Format == format
+    });
     let ran = p.run(host, |list| {
         if feature.is_none() {
             made = Some(make_feature(wanted).map(Arc::new));
@@ -2197,11 +2211,15 @@ pub(crate) fn present(
                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
             )]);
             if let Some(feature) = &feature {
-                let to_write: Vec<_> = pictures
+                let mut to_write: Vec<_> = pictures
                     .generated
                     .iter()
                     .map(|g| transition(g, PICTURE_REST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS))
                     .collect();
+                // Ours, a copy's destination at rest, read by the generation.
+                if let Some(h) = hudless {
+                    to_write.push(transition(&h.texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE));
+                }
                 list.ResourceBarrier(&to_write);
                 let [right, up, forward, position] = view.axes();
                 let frame = crate::fsrfg::Frame {
@@ -2223,21 +2241,24 @@ pub(crate) fn present(
                     up,
                     right,
                     forward,
-                    hudless: None,
+                    hudless: hudless.map(|h| (&h.texture, crate::ffx::STATE_COMPUTE_READ)),
                 };
                 failure = feature.context.generate(list, &frame, None).err();
-                let to_show: Vec<_> = pictures
+                let mut to_show: Vec<_> = pictures
                     .generated
                     .iter()
                     .map(|g| transition(g, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, PICTURE_REST))
                     .collect();
+                if let Some(h) = hudless {
+                    to_show.push(transition(&h.texture, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, D3D12_RESOURCE_STATE_COPY_DEST));
+                }
                 list.ResourceBarrier(&to_show);
             }
             list.ResourceBarrier(&[transition(&pictures.kept, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, PICTURE_REST)]);
         }
     });
     // What the list names, until it has run.
-    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone())));
+    p.retire(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone(), hudless.cloned())));
     // NR can release its output on the very next present. Its own fence
     // covers evaluation, while this list has a later, independent fence.
     if shown.rest().is_some() {

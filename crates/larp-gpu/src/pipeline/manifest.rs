@@ -69,6 +69,9 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_FSR_FG_PROXY",
     "LARP_FSR_FG_VERSION",
     "LARP_FSR_FG_SWAPCHAIN_VERSION",
+    // Frame generation's copy of the colour without the interface (`hudless`):
+    // copies and the title's own pipeline again, none made.
+    "LARP_FG_HUDLESS",
     // The view-age switch (`texevents`): whether a streamed texture's view
     // is made ahead and its slot held, or the young ones only counted. It
     // is read at record time and reaches no pipeline's description, so an

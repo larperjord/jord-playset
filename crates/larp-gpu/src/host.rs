@@ -3769,6 +3769,9 @@ pub(crate) struct HostList {
     /// recorded since the list opened. Empty / state-only lists are skipped
     /// at `ExecuteCommandLists` (`Host::submit`).
     gpu_work: std::sync::atomic::AtomicU8,
+    /// The copy of the colour without the interface this list recorded
+    /// (`crate::hudless`), taken at its submission; 0: none.
+    hudless: std::sync::atomic::AtomicU64,
     /// What depth/twin copies made equal on this list when `gpu_work` is
     /// GPU_TWIN_SYNCED (tracks up to 8 concurrent pairs under `LARP_TWIN_VERSIONING`).
     synced_twin: Mutex<TwinSyncTracker>,
@@ -10420,6 +10423,7 @@ impl Host {
                 refresh_epoch: std::sync::atomic::AtomicU64::new(0),
                 indirect_epoch: std::sync::atomic::AtomicU64::new(0),
                 gpu_work: std::sync::atomic::AtomicU8::new(GPU_EMPTY),
+                hudless: std::sync::atomic::AtomicU64::new(0),
                 synced_twin: Mutex::new(TwinSyncTracker::default()),
                 barrier_batches: Mutex::default(),
                 has_pending_barriers: std::sync::atomic::AtomicBool::new(false),
@@ -13997,6 +14001,9 @@ impl Host {
                 // leave are the textures' from here.
                 list.layouts_submitted();
                 lists.push(Some((*list.list).clone()));
+                // Frame generation's colour without the interface: a copy this list
+                // recorded is the next present's of its texture (`crate::hudless`).
+                crate::hudless::submitted(list.take_hudless());
             }
             if send_title_list && can_append_prelude(unique && fold_barriers, write_mark, separate) && list.pending_close() {
                 title_tail = Some(*list);
@@ -15106,6 +15113,7 @@ impl HostList {
         self._alive.used();
         self.id.store(fresh_id(), Ordering::Relaxed);
         self.gpu_work.store(GPU_EMPTY, Ordering::Relaxed);
+        self.hudless.store(0, Ordering::Relaxed);
         let dirty = self.dirty.swap(0, Ordering::Relaxed);
         if dirty & DIRTY_SYNCED_TWIN != 0 {
             self.synced_twin.lock().unwrap_or_else(|e| e.into_inner()).clear();
@@ -15212,6 +15220,22 @@ impl HostList {
     #[inline(always)]
     pub(crate) fn note_gpu_work(&self) {
         self.note_gpu_commands(|| false);
+    }
+
+    /// A copy of the colour without the interface was recorded into the list
+    /// (`crate::hudless`): its id, taken at the submission.
+    pub(crate) fn mark_hudless(&self, id: u64) {
+        self.hudless.store(id, Ordering::Relaxed);
+    }
+
+    /// The copy of the colour without the interface the list recorded, if any (0: none).
+    pub(crate) fn hudless(&self) -> u64 {
+        self.hudless.load(Ordering::Relaxed)
+    }
+
+    /// As [`HostList::hudless`], taken.
+    pub(crate) fn take_hudless(&self) -> u64 {
+        self.hudless.swap(0, Ordering::Relaxed)
     }
 
     /// Queues an enhanced barrier batch on this open list so back-to-back
@@ -17911,7 +17935,7 @@ impl Host {
 
 /// The swap chain formats a presented texture can be copied into: its own
 /// family's.
-fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
+pub(crate) fn swap_format(format: DXGI_FORMAT) -> Option<DXGI_FORMAT> {
     Some(match format.0 {
         27..=32 => DXGI_FORMAT_R8G8B8A8_UNORM,
         87 | 90 | 91 => DXGI_FORMAT_B8G8R8A8_UNORM,
@@ -18866,10 +18890,16 @@ impl Host {
                 }
             }
         }
+        // Frame generation's colour without the interface (`crate::hudless`):
+        // taken at every present of the title's own texture, so no copy is
+        // left for a later frame's.
+        let hudless = crate::hudless::presented(&shown.texture, crate::dlssfg::takes_hudless());
         // Select one scene for generation, both warp paths, readbacks and direct
         // presentation. The title keeps its unmodified image and temporal history.
         let enhanced = crate::dlss::nr::present(self, shown, size, format);
         let shown = enhanced.as_deref().unwrap_or(shown);
+        // (Not the scene neural rendering stands in with.)
+        let hudless = hudless.filter(|_| enhanced.is_none());
         let texture = &shown.texture;
         // Frame generation shows the frame itself, behind the frames it
         // generates before it, unless the frame is read back at once.
@@ -18881,7 +18911,8 @@ impl Host {
         crate::sharpen::trim_disabled();
         crate::framewarp::trim_disabled();
         let dlssfg_t0 = std::time::Instant::now();
-        let dlssfg_presented = !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now);
+        let dlssfg_presented =
+            !xefg && crate::dlssfg::present(self, &p.swap_chain, shown, &laid, size, size, format, read_now, hudless.as_ref());
         note_hitch_us(HITCH_DLSSFG, dlssfg_t0.elapsed().as_micros() as u64);
         if dlssfg_presented {
             p.meter.frame(p.hwnd);
@@ -18990,8 +19021,19 @@ impl Host {
             // that generates; the picture before the interface planes, while
             // it is still a copy's source here, is the colour without them.
             if let Some(proxy) = p.fsr_proxy.as_mut() {
-                let hudless = (drawn && sl_warped.is_none() && direct_warped.is_none()).then_some(texture);
-                proxy.before_present(list, &p.swap_chain, size, format, hudless);
+                let scene = (drawn && sl_warped.is_none() && direct_warped.is_none()).then_some(texture);
+                // Without planes: the copy taken in front of the title's
+                // interface (`crate::hudless`), a copy's destination at rest.
+                let captured = hudless.as_ref().filter(|_| !drawn && sl_warped.is_none() && direct_warped.is_none());
+                if let Some(h) = captured {
+                    list.ResourceBarrier(&[transition(&h.texture, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE)]);
+                }
+                proxy.before_present(list, &p.swap_chain, size, format, scene.or(captured.map(|h| &h.texture)));
+                if let Some(h) = captured {
+                    list.ResourceBarrier(&[transition(&h.texture, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COPY_DEST)]);
+                    // Its lease until this list has run.
+                    copy.hold(Box::new(h.clone()));
+                }
             }
 
             let diagnostic_composed = diagnostic_capture && drawn && !crate::capture::scene_only();
