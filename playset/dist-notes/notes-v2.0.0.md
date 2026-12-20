@@ -32,7 +32,8 @@ VODKA 0.8.1 plus:
   11.6 and 12.8 GB and the frame rate didn't collapse. The cost was distant textures being thinned for part of
   the session. That's one session on one card, not a fix.
 - One AMD driver hang was seen during testing.
-- The night window flicker fix is included but not yet verified in game.
+- The night window flicker fix is included but I haven't checked it at night yet. Its author tested it on an
+  RX 9070 XT (VODKA PR #4360). `LARP_WINDOW_FENCE=0` in `user.env` turns it off.
 - VODKA calls its Radeon support experimental, and I've only played this on an RX 9070 XT.
 
 ## Install
@@ -49,4 +50,5 @@ from `Larp\data\7952987A\saves` (keep a backup). The 1.x shader cache can't be r
 Needs a processor with AVX2 (x86-64-v3), as VODKA's own builds do.
 
 ## SHA-256
-    (filled in from dist\playset\SHA256SUMS-v2.0.0.txt after the build)
+    7A88057FA28294966F5106BE669B2647B817860E15A58B6C059BFC63A86B2C06  jords-playset-v2.0.0-windows-amd.zip
+    9651B5794238E3CC48DC92EB5796E507273A6854929BC658237DF80ECCBA24D1  vodka.exe (inside the zip)
