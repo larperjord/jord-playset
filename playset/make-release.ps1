@@ -74,6 +74,10 @@ if ($ids.Count -ne 1 -or $ids[0] -ne $buildId) { throw "vodka.exe has build ID $
 # larp-core compiles its own folder into the program (env!("CARGO_MANIFEST_DIR"), which no remap reaches), so
 # build from a neutral folder: a checkout or a junction such as C:\playset-build, not a folder under your own name.
 $text = $latin + [Text.Encoding]::Unicode.GetString($bytes)
+# The one path that stays is larp-core's own crate folder under the build folder, so that folder has to be neutral:
+# it must not sit under the user profile, and that single string is taken out before the check below.
+if ($repo.StartsWith($env:USERPROFILE, [StringComparison]::OrdinalIgnoreCase)) { throw "build from a neutral folder, not from under $env:USERPROFILE" }
+$text = $text.Replace((Join-Path $repo 'crates\larp-core'), '<larp-core>')
 $paths = @($repo, $env:USERPROFILE, (Split-Path -Parent $repo), $cargoHome, $rustupHome) | Where-Object { $_ -and $_.Length -gt 3 }
 foreach ($p in $paths) {
     foreach ($form in @($p, $p.Replace('\', '/'))) {
