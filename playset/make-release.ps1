@@ -71,6 +71,8 @@ $ids = @([regex]::Matches($latin, 'VODKA-BUILD-ID:([0-9a-f]{12}-\d{14});') | For
 if ($ids.Count -ne 1 -or $ids[0] -ne $buildId) { throw "vodka.exe has build ID $($ids -join ', '), expected $buildId" }
 
 # No local path may be left in the program (both slash directions, ASCII and UTF-16).
+# larp-core compiles its own folder into the program (env!("CARGO_MANIFEST_DIR"), which no remap reaches), so
+# build from a neutral folder: a checkout or a junction such as C:\playset-build, not a folder under your own name.
 $text = $latin + [Text.Encoding]::Unicode.GetString($bytes)
 $paths = @($repo, $env:USERPROFILE, (Split-Path -Parent $repo), $cargoHome, $rustupHome) | Where-Object { $_ -and $_.Length -gt 3 }
 foreach ($p in $paths) {
