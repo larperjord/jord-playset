@@ -49,7 +49,9 @@ use std::time::{Duration, Instant};
 use crate::hostmem::Pool;
 
 pub(crate) mod placeline;
+mod demoted;
 mod observed;
+pub use demoted::free_memory;
 pub use observed::observe_settings;
 pub(crate) use observed::{observe_adapter, observed_vendor, vram_settings};
 
@@ -180,10 +182,14 @@ struct Look {
     slabs: u64,
     placed: u64,
     over_since: Option<u64>,
+    /// The watch on what the system moved to the PC's memory
+    /// (`demoted`), stepped at each look.
+    demotion: demoted::Demotion,
 }
 
 static LOOK: Mutex<Look> = Mutex::new(Look {
     frame: 0, at: None, figures: None, heaps: 0, slabs: 0, placed: 0, over_since: None,
+    demotion: demoted::Demotion::NEW,
 });
 
 /// The figures of this frame and the streamed textures' heaps' bytes at the
@@ -203,7 +209,12 @@ fn refresh_look(l: &mut Look) {
     // Only published slabs may be absorbed by this sample. Reservations
     // still in CreateHeap remain charged across a frame boundary.
     l.slabs = crate::ownedslab::stats().1;
-    l.record(frame, fresh_figures());
+    let memory = crate::host::host().and_then(|h| h.video_memory());
+    if let Some(m) = memory {
+        let own = own_figures(m);
+        demoted::look(&mut l.demotion, m, own.budget, own.target());
+    }
+    l.record(frame, memory.map(own_figures).map(charged));
     l.heaps = crate::texheap::bytes().map_or(0, |[heaps, _]| heaps);
     l.placed = 0;
     l.at = Some(Instant::now());
@@ -229,11 +240,18 @@ fn capped_budget(system: u64, asked: u64) -> u64 {
 
 /// Sample after a large allocation without resetting this frame's placement accounting.
 pub(crate) fn fresh_figures() -> Option<Figures> {
-    crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
-        budget: effective_budget(system),
-        system,
-        used,
-    })
+    crate::host::host().and_then(|h| h.video_memory()).map(own_figures).map(charged)
+}
+
+/// The system's figures (`Host::video_memory`) with the launch's budget.
+fn own_figures([system, used, ..]: [u64; 4]) -> Figures {
+    Figures { budget: effective_budget(system), system, used }
+}
+
+/// `f` with what the system moved to the PC's memory counted in its use,
+/// and past its budget while the player's freeing runs (`demoted`).
+fn charged(f: Figures) -> Figures {
+    Figures { used: demoted::charged_use(f.used, demoted::MOVED.load(Relaxed), f.budget, demoted::freeing()), ..f }
 }
 
 /// The card's memory as the layer goes by it this frame; `None`: the
@@ -369,6 +387,19 @@ impl Pressure {
     /// At level 0, with no lowering behind it.
     const NEW: Pressure = Pressure { level: 0, hot: 0, calm: 0, bounces: 0, since_lower: u32::MAX };
 
+    /// To the last level at once (the player's freeing, `demoted`): no
+    /// bounce is counted, and the level steps down by [`Pressure::step`]
+    /// once the card is calm again. The new level if it changed.
+    pub(crate) fn most(&mut self) -> Option<u32> {
+        self.hot = 0;
+        self.calm = 0;
+        self.since_lower = u32::MAX;
+        (self.level != MOST_PRESSURE).then(|| {
+            self.level = MOST_PRESSURE;
+            self.level
+        })
+    }
+
     /// Steps by one frame's figures; the new level if it changed.
     pub(crate) fn step(&mut self, s: Sample) -> Option<u32> {
         self.since_lower = self.since_lower.saturating_add(1);
@@ -478,12 +509,21 @@ pub(crate) fn pressure_tick(frame: u64) {
     if last == frame || PRESSURE_FRAME.compare_exchange(last, frame, Relaxed, Relaxed).is_err() {
         return;
     }
+    demoted::tick();
     let card = figures();
     // Only this function accesses PRESSURE, always by try_lock. Serialize
     // the sample and elastic step so two ticks cannot consume the same event.
     let Ok(mut g) = PRESSURE.try_lock() else { return };
     let Some((budget_total, space_total, used, budget)) = crate::pager::pressure_sample() else { return };
     let (p, seen, window) = &mut *g;
+    if demoted::freeing() && let Some(level) = p.most() {
+        PRESSURE_LEVEL.store(u64::from(level), Relaxed);
+        tracing::info!(
+            level,
+            "streaming pressure: far streamed textures thinned to level {level} of {MOST_PRESSURE} at once (free video \
+             memory)"
+        );
+    }
     let delta = seen.sample(budget_total, space_total);
     let refused = delta.budget.saturating_add(delta.space);
     // Without a usable budget, keep the pool size and count real refusals.
@@ -604,6 +644,13 @@ fn summary(level: u32, pool: u64, pool_budget: u64, refused: u64, f: Figures, in
         pool_free_mb = ?pool_free_mb,
         pool_order = "medium,targets,4KiB,large,huge",
         card_mb = mb(f.used),
+        // What the system counts in the PC's memory for the process, the
+        // layer's own part of it, and what of the rest is counted with the
+        // card's use as moved there (`demoted`; card_mb includes it).
+        shared_mb = mb(demoted::SHARED.load(Relaxed)),
+        layer_pc_mb = mb(demoted::LAYER_PC.load(Relaxed)),
+        moved_mb = mb(demoted::MOVED.load(Relaxed)),
+        freeing = demoted::freeing(),
         budget_mb = mb(f.budget),
         target_mb = mb(f.target()),
         budget_samples = interval.samples,
@@ -1366,5 +1413,26 @@ mod tests {
             run(&mut p, CALM, LOWER_FRAMES << MOST_BOUNCES);
         }
         assert!(p.bounces <= MOST_BOUNCES);
+    }
+
+    #[test]
+    fn the_players_freeing_holds_the_last_level_and_steps_down_after_without_a_bounce() {
+        let mut p = Pressure::default();
+        run(&mut p, PRESSED, RAISE_FRAMES);
+        assert_eq!(p.most(), Some(MOST_PRESSURE));
+        assert_eq!(p.most(), None);
+        // While it runs the card counts as past its budget: held there.
+        let card = Figures { budget: 13400 << 20, system: 14100 << 20, used: 12 * GIB };
+        let freeing = Figures { used: demoted::charged_use(card.used, 0, card.budget, true), ..card };
+        assert_eq!(freeing.pressure_floor(), MOST_PRESSURE);
+        let held = Sample { refused: 0, pool_milli: 0, card_floor: Some(freeing.pressure_floor()) };
+        assert!(run(&mut p, held, 1000).is_empty());
+        // Then down a level for each calm, none of them longer for a bounce.
+        let calm = Sample { refused: 0, pool_milli: 0, card_floor: Some(card.pressure_floor()) };
+        assert_eq!(run(&mut p, calm, LOWER_FRAMES * MOST_PRESSURE), [3, 2, 1, 0]);
+        assert_eq!(p.bounces, 0);
+        // What the system moved to the PC's memory counts with the card's use.
+        let moved = Figures { used: demoted::charged_use(card.used, 2260 << 20, card.budget, false), ..card };
+        assert_eq!(moved.pressure_floor(), MOST_PRESSURE);
     }
 }

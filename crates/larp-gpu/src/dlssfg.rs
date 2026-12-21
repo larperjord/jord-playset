@@ -1929,6 +1929,21 @@ fn trim_copies<T>(pool: &Mutex<Vec<Arc<T>>>, retry: &AtomicBool, idle: impl FnOn
     drop(detached);
 }
 
+/// Lets go of every idle input copy (the player's freeing,
+/// `crate::cardmem`): the frames ahead make again what they need. Copies a
+/// list or present still names are kept. How many went.
+pub(crate) fn let_go_idle_copies() -> usize {
+    let mut pool = match COPIES.try_lock() {
+        Ok(pool) => pool,
+        Err(std::sync::TryLockError::WouldBlock) => return 0,
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+    };
+    let detached: smallvec::SmallVec<[Arc<InputCopies>; COPY_SLOTS]> =
+        pool.extract_if(.., |copies| Arc::strong_count(copies) == 1).collect();
+    drop(pool);
+    detached.len()
+}
+
 fn clean_idle_inputs() {
     if generated_each() != 0 || shared_inputs() || wanted().1 != 0 {
         return;
