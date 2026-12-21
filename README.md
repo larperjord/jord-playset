@@ -46,6 +46,11 @@ an **AMD Radeon RX 9070 XT (16 GB) at 2560x1440**. On other hardware, change the
 | Overlay | F9 counts the frames AMD's swap chain generates. | SousaTrashBin, LarpCity | always |
 | HUD-less frame generation | Frame generation gets the picture before the HUD is drawn into it, so the HUD isn't smeared into generated frames. | SophieTheDoe, gamingwithhomie, LarpCity; ported by me | `LARP_FG_HUDLESS` (on; `0` off) |
 | Minimap zoom | Two F10 rows: zoom for the normal and the expanded minimap. | own (from 1.x) | F10 |
+| Free video memory (F12) | F12 has the layer give back what it can of the card's memory for about 12 seconds (spare heaps, copy slabs, kept mip levels, frame generation's idle copies). It freed 540 to 615 MB each time I measured. Not passed to the game. | own | F12 |
+| Memory the system moved off the card | When the card goes past its budget, memory Windows moves from the card to the PC's memory is counted as the card's own, so the layer trims instead of filling the room that seems free. | own | `LARP_DEMOTION_PRESSURE` (on; `0` off) |
+| First person on foot, third person in vehicles | VODKA's first-person view (F7) can hand over to the game's own third-person camera in any vehicle seat and come back on foot (F10, Camera, "First-person view in vehicles"; needs mouse and keyboard support, which is on by default). Cutscenes keep the game's own view (new in 2.0.1, not yet checked in game). | own | F10, `LARP_FIRST_PERSON_VEHICLES` |
+| Rain fix on by default | VODKA's own rain fix (missing free-roam rain brought back), switched on in the starting settings. Missions and cutscenes keep their own rain. | kGierek, Enlil, KetcappDev (in VODKA) | F10 (Effects, "Rain fix") |
+| Siren light strength | **Experimental, no effect yet.** Scales emergency-vehicle siren lights. The game's siren settings haven't been found in memory yet, so it only logs `siren lights:` lines; it writes only after the data passes its checks. Without the variable the code does nothing at all. | own | `LARP_SIREN_LIGHTS` (playset: `2`) |
 | Night window flicker on AMD | A barrier before the distant window lights' indirect draws, against windows that flash or stick white at night. **Not yet verified in game.** | BUZZARDGTA ([VODKA PR #4360](https://github.com/skuza-oss/vodka/pull/4360), open upstream when this was written) | `LARP_WINDOW_FENCE` (on; `0` off) |
 
 ## Requirements
@@ -113,24 +118,36 @@ All defaults:
 | `LARP_DS_TOUCHPAD` | `map` | DualSense touchpad pans and zooms the map only. |
 | `LARP_NO_MODS` | `1` | Native mods are not loaded. |
 | `LARP_D3D12_DRED` | `1` | A GPU crash's log names where the card stopped. Costs a little speed; any value turns it on, so remove it with `LARP_D3D12_DRED=`. |
+| `LARP_SIREN_LIGHTS` | `2` | Experimental: siren lights twice as strong (their glare by less). Changes nothing yet, see above. `LARP_SIREN_LIGHTS=` switches it and its probe off. |
+
+Off unless you set it: `LARP_FIRST_PERSON_TRACE=1` logs each first-person camera decision (for reporting a scene
+that shows the wrong view).
 
 Starting F10 settings (new installs only): FSR upscaling at native, sharpening 0.4, FSR frame generation 2x,
 240 fps cap, motion blur and vignette off, HDR peak 500 nits and HDR brightness 50 (set these two for your own
-screen), volumetrics ultra, imposters high, distant texture distance 4, texture upgrades a frame 40, texture
-level bias -0.5, minimap zoom 2x / 3x expanded.
+screen), rain fix on, first person off (F7 turns it on) with third person in vehicles and a field of view of 94,
+volumetrics ultra, imposters high, distant texture distance 4, texture upgrades a frame 40, texture level bias
+-0.5, minimap zoom 2x / 3x expanded.
 
 Starting bindings (new installs only, `playset\playset-bindings.ini`): VODKA's default keys with the vehicle
 camera's auto-center on `on` (the camera follows the car as on the console) in place of `auto`. F8 cycles it.
+Other keys: F7 first person, F9 overlay, F10 menu, F12 free video memory.
 
 ## Known problems
 
-- **Video memory build-up:** on my RX 9070 XT, video memory climbs during play, and after about 20 minutes in
-  the city the frame rate collapsed until the game was restarted. This is upstream
-  [VODKA issue #4053](https://github.com/skuza-oss/vodka/issues/4053), not fixed in 0.8.1. The card budget and
-  copy slab rows above delay it: in one 80-minute session with them, video memory stayed between 11.6 and
-  12.8 GB with no collapse, at the cost of distant textures being thinned for part of the session.
+- **Half the frame rate after the renderer is remade:** after the game remakes its renderer during a session
+  (changing the upscaler mode, switching motion blur, or any F10 row that says the title makes its renderer's
+  resources again), the frame rate can drop to about half (about 20 fps from about 40 on my RX 9070 XT at
+  1440p native with frame generation) and stay there until a restart. Change those rows before you start
+  playing, or restart after changing them. F12 doesn't bring the frame rate back in this state, so the cause
+  isn't settled and may not be memory.
+- **Video memory build-up:** video memory still climbs over a session (upstream
+  [VODKA issue #4053](https://github.com/skuza-oss/vodka/issues/4053)). The card budget and copy slab rows
+  above delay it; F12 helped once when the card had just gone past its budget.
 - One AMD driver hang was seen in testing.
-- The night window flicker fix is included but not yet verified in game.
+- The night window flicker fix is active but not yet checked at night.
+- The siren light switch is experimental and does nothing yet.
+- First person: locked dialogue scenes that aren't real cutscenes still show first person. Being worked on.
 
 Release notes for each version: [releases](https://github.com/larperjord/jord-playset/releases).
 
@@ -157,6 +174,7 @@ VODKA's package with the launcher.
   HUD-less frame generation and overlay code ported here.
 - **SousaTrashBin** ([SousaTrashBin/larp](https://github.com/SousaTrashBin/larp)): FSR frame generation on
   AMD's swap chain, the overlay count, and the anisotropic filtering port.
+- **kGierek**, **Enlil** and **KetcappDev**: the rain fix in VODKA that the playset switches on.
 - **BUZZARDGTA**: the night window flicker barrier ([VODKA PR #4360](https://github.com/skuza-oss/vodka/pull/4360)).
 - **Vezlin1** (whole geometry), **larp-winner** (anisotropic filtering), **iceboerg00** (FSR frame generation
   version pin), **SophieTheDoe** and **gamingwithhomie** (HUD-less capture and its switch), **bobjoe400**
