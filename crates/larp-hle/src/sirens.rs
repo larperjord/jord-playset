@@ -27,7 +27,7 @@
 //! instance are unused and always empty, and no `sirenSettings` is ever
 //! constructed. So this module looks for them by their shape:
 //!
-//! 1. 20 s in the world (again at 60 s and 180 s until something is done),
+//! 1. 20 s in the world (again at 1, 3, 10, 20 and 40 minutes until something is done),
 //!    one scan on a background thread of low priority. It lists the
 //!    committed, read-write private and mapped regions (no image, guard,
 //!    uncached or write-combined pages, not the title's image, not its own
@@ -149,7 +149,7 @@ const SYS_PAUSE: usize = 0x0744_6278;
 const LOCAL_PLAYER: usize = 0x0ab5_6e38;
 
 /// When scans start, in ms since the player was first in the world.
-const SCAN_AT_MS: [u64; 3] = [20_000, 60_000, 180_000];
+const SCAN_AT_MS: [u64; 6] = [20_000, 60_000, 180_000, 600_000, 1_200_000, 2_400_000];
 const POLL_EVERY_MS: u64 = 1_000;
 /// Records are aligned to this (the array's 8-byte alignment).
 const ALIGN: usize = 8;
@@ -271,7 +271,7 @@ pub fn install_for(blake3_hex: &str, base: usize) {
         factor = factor.unwrap_or(1.0),
         writes = factor.is_some(),
         all_arrays = all,
-        "siren lights: memory scan armed (20 s, 60 s and 180 s in the world until done, on a background thread)"
+        "siren lights: memory scan armed (20 s, then 1, 3, 10, 20 and 40 min in the world until done, on a background thread)"
     );
 }
 
