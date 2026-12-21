@@ -151,6 +151,7 @@ $copies = [ordered]@{
     'playset\launch.ps1'               = 'playset\launch.ps1'
     'playset\playset.env'              = 'playset\playset.env'
     'playset\playset-settings.ini'     = 'playset\playset-settings.ini'
+    'playset\playset-bindings.ini'     = 'playset\playset-bindings.ini'
     'play.cmd'                         = 'playset\play.cmd'
     'play-series-s.cmd'                = 'playset\play-series-s.cmd'
     'configure.cmd'                    = 'playset\configure.cmd'

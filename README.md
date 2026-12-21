@@ -93,7 +93,7 @@ Rows you'll most likely want to change on other hardware:
 | `LARP_RESOLUTION` | `2560x1440` | Your screen's size (the list is in `playset.env`). VODKA takes the output size only from this. |
 | `PLAYSET_CARD_BUDGET_MB` | `13400` | About 1 GB under your card's budget (F9 overlay, VRAM row). Empty: the system's budget. Tuned for a 16 GB card reporting about 14.1 GB; it only acts when it's lower than the system's budget. Passed to `vodka.exe` as `--card-budget`. |
 | Frame generation | 2x, FSR | F10. Off if your card has no FSR frame generation or you prefer the lower latency. Without an AMD card, also put `LARP_FSR_FG_PROXY=` in `user.env`. |
-| Frame-rate cap | 60 | F10 (30, 40, 60, 120, 240). |
+| Frame-rate cap | 240 | F10 (30, 40, 60, 120, 240). |
 
 All defaults:
 
@@ -115,8 +115,12 @@ All defaults:
 | `LARP_D3D12_DRED` | `1` | A GPU crash's log names where the card stopped. Costs a little speed; any value turns it on, so remove it with `LARP_D3D12_DRED=`. |
 
 Starting F10 settings (new installs only): FSR upscaling at native, sharpening 0.4, FSR frame generation 2x,
-60 fps cap, motion blur and vignette off, HDR peak 600 nits, volumetrics ultra, imposters high, distant
-texture distance 4, texture upgrades a frame 40, texture level bias -0.5, minimap zoom 2x / 3x expanded.
+240 fps cap, motion blur and vignette off, HDR peak 500 nits and HDR brightness 50 (set these two for your own
+screen), volumetrics ultra, imposters high, distant texture distance 4, texture upgrades a frame 40, texture
+level bias -0.5, minimap zoom 2x / 3x expanded.
+
+Starting bindings (new installs only, `playset\playset-bindings.ini`): VODKA's default keys with the vehicle
+camera's auto-center on `on` (the camera follows the car as on the console) in place of `auto`. F8 cycles it.
 
 ## Known problems
 

@@ -58,6 +58,17 @@ if ((Test-Path -LiteralPath $seed) -and -not (Test-Path -LiteralPath $settings))
     Write-Host "playset starting settings: $settings"
 }
 
+# Starting bindings (mouse and keyboard, vehicle camera), on a new install only: vodka.exe reads bindings.ini beside
+# itself, else the one in %LOCALAPPDATA%\larp. An existing one in either place is never touched.
+$bindSeed = Join-Path $PSScriptRoot 'playset-bindings.ini'
+$bindings = Join-Path $here 'bindings.ini'
+$bindingsShared = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'larp\bindings.ini' } else { $null }
+if ((Test-Path -LiteralPath $bindSeed) -and -not (Test-Path -LiteralPath $bindings) -and
+    -not ($bindingsShared -and (Test-Path -LiteralPath $bindingsShared))) {
+    Copy-Item -LiteralPath $bindSeed -Destination $bindings
+    Write-Host "playset starting bindings: $bindings"
+}
+
 # Reads NAME=value lines (`#` or `;` starts a comment line, nothing in them is run). An empty value takes the
 # variable away, so NAME= in user.env switches a playset default off.
 function Import-EnvFile([string]$Path, [string]$Label) {
