@@ -604,11 +604,11 @@ mod tests {
         // Paused during a scene, and paused in gameplay: no change either way.
         let held = run_scenes(Vehicles::FirstPerson, &[
             (OnFoot, Other, 1000),
-            (Away, Away, 2000),
+            (Seen::Away, Scene::Away, 2000),
             (OnFoot, Other, 9000),
             (OnFoot, Gameplay, 9500),
             (OnFoot, Gameplay, 9500 + SETTLE_MS),
-            (Away, Away, 20_000),
+            (Seen::Away, Scene::Away, 20_000),
         ]);
         assert_eq!(held, [false, false, false, false, true, true]);
     }
@@ -617,8 +617,8 @@ mod tests {
     fn first_person_scene_unknown_is_held() {
         use {Scene::*, Seen::*};
         // No director can be read: first person as before.
-        assert_eq!(run_scenes(Vehicles::FirstPerson, &[(OnFoot, Unknown, 0), (InVehicle, Unknown, 5000)]), [true, true]);
+        assert_eq!(run_scenes(Vehicles::FirstPerson, &[(OnFoot, Scene::Unknown, 0), (InVehicle, Scene::Unknown, 5000)]), [true, true]);
         // And a scene read before is forgotten.
-        assert_eq!(run_scenes(Vehicles::FirstPerson, &[(OnFoot, Other, 0), (OnFoot, Unknown, 10)]), [false, true]);
+        assert_eq!(run_scenes(Vehicles::FirstPerson, &[(OnFoot, Other, 0), (OnFoot, Scene::Unknown, 10)]), [false, true]);
     }
 }
