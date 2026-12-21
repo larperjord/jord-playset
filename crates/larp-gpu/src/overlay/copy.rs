@@ -239,6 +239,8 @@ pub(crate) fn record(
     let mut batch = Batch::default();
     let mut room = Room::default();
     let menu = super::menu_shown();
+    // Under every panel, and never with F10 open.
+    let crosshair = !menu && super::crosshair_shown();
     // A scale change can leave the previous raster on screen until its
     // replacement is ready. Test against the exact panel we will draw last.
     let mut middle = if menu {
@@ -246,7 +248,10 @@ pub(crate) fn record(
     } else {
         None
     };
-    for place in PLACES {
+    for place in std::iter::once(Place::Crosshair).chain(PLACES) {
+        if place == Place::Crosshair && !crosshair {
+            continue;
+        }
         if menu && matches!(place, Place::Top | Place::Alert) {
             continue;
         }
@@ -272,7 +277,7 @@ pub(crate) fn record(
             Place::Corner => room.reserve(output.position, panel.fit, f.Width, f.Height),
             Place::Top => room.top_bottom = panel.fit.y + f.Height,
             Place::Middle => batch.menu = Some(job),
-            Place::Alert => {}
+            Place::Alert | Place::Crosshair => {}
         }
         batch.panels.push((panel, first));
     }

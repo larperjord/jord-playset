@@ -66,6 +66,16 @@ pub(super) fn corner((width, height): (u32, u32), size: Size, percent: u32, posi
     Some(Fit { x, y, scale, most: size.width })
 }
 
+/// The first-person crosshair, a square of `side` pixels, at the centre of
+/// the output. The title's picture fills the back buffer (a letterbox is
+/// the window's, around it), so this is the centre of the picture shown.
+pub(super) fn crosshair((width, height): (u32, u32), side: u32) -> Option<Fit> {
+    if side == 0 || width < side || height < side {
+        return None;
+    }
+    Some(Fit { x: (width - side) / 2, y: (height - side) / 2, scale: 1.0, most: side as f32 })
+}
+
 /// Edges of the panels already recorded in this present.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Room {
@@ -157,6 +167,31 @@ mod tests {
             assert_eq!(pixels(graph, corner(output, graph, 100, PanelPosition::TopLeft).unwrap()), with_graph);
             let fit = notice(output, Room::default(), &progress).unwrap();
             assert_eq!(pixels(progress.size(fit.most), fit), banner);
+        }
+    }
+
+    #[test]
+    fn crosshair_sits_at_the_centre_of_the_picture() {
+        use larp_overlay::crosshair::Crosshair;
+        for (output, side, at) in [
+            ((2560, 1440), 5, (1277, 717)),
+            ((3840, 2160), 8, (1916, 1076)),
+            ((3440, 1440), 5, (1717, 717)),
+            ((1920, 1080), 4, (958, 538)),
+        ] {
+            assert_eq!(Crosshair::for_height(output.1).side(), side, "{output:?}");
+            let fit = crosshair(output, side).unwrap();
+            assert_eq!((fit.x, fit.y), at, "{output:?}");
+            assert_eq!(fit.scale, 1.0);
+            // Within half a pixel of the exact centre, on both axes.
+            let centre = |origin: u32, length: u32| (2 * origin + side) as i64 - length as i64;
+            assert!(centre(fit.x, output.0).abs() <= 1 && centre(fit.y, output.1).abs() <= 1, "{output:?}");
+        }
+        // An even side on an even output is exact: 4K's 8 pixels span 1916 to 1923.
+        let fit = crosshair((3840, 2160), 8).unwrap();
+        assert_eq!((2 * fit.x + 8, 2 * fit.y + 8), (3840, 2160));
+        for (output, side) in [((0, 0), 4), ((3, 720), 4), ((1280, 3), 4), ((1920, 1080), 0)] {
+            assert!(crosshair(output, side).is_none(), "{output:?} {side}");
         }
     }
 

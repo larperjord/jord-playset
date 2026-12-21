@@ -2010,6 +2010,7 @@ impl Hub {
             pad
         });
         let events = self.state().poll(&self.devices, pad, pad_pressed, keys);
+        crate::crosshair::update();
         if was_open != mnk::menu_open() {
             // The look has now released or reclaimed the mouse, even if it hasn't moved.
             mnk::refresh_cursor();
@@ -2077,12 +2078,17 @@ impl State {
         // when it is on (`mnk`), with a host pad or without; else the fixed
         // table's keys until a host pad has pressed something (with a pad
         // in the user's hands the keyboard is a keyboard).
-        let (typed, retain_taps) = match mnk::sample(&keys, &mut self.taps) {
-            _ if holding => (PadState::default(), false),
-            Some(sample) => (sample.pad, sample.retain_taps),
-            None if HOST_PAD_USED.load(Ordering::Relaxed) => (PadState::default(), false),
-            None => (fallback(&keys), false),
+        let (typed, retain_taps, mouse_aim) = match mnk::sample(&keys, &mut self.taps) {
+            _ if holding => (PadState::default(), false, false),
+            Some(sample) => (sample.pad, sample.retain_taps, mnk::mouse_aim()),
+            None if HOST_PAD_USED.load(Ordering::Relaxed) => (PadState::default(), false, false),
+            None => (fallback(&keys), false, false),
         };
+        // Aim for the crosshair (`crate::crosshair`): a host pad's left
+        // trigger, the keyboard's stand-in for it, or the mouse and keyboard
+        // aim binding (which can reach the title other than as LT).
+        let aim = |trigger: f32| trigger > crate::crosshair::AIM_TRIGGER;
+        crate::crosshair::note_aim(!holding && (aim(pad.left_trigger) || aim(typed.left_trigger) || mouse_aim));
         if !pad_pressed && (!keys.is_empty() || typed.pressed()) {
             note_input(LastInput::KeyboardMouse);
         }

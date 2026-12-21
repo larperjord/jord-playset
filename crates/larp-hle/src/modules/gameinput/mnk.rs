@@ -36,6 +36,14 @@ use crate::vehicle::{AutoCenterMode, Seat};
 pub(super) static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 // Native actions poll virtual keys separately from GameInput's filtered list.
 pub(crate) static CLOSING_INPUTS: AtomicU32 = AtomicU32::new(0);
+/// A key or button bound to LT (aim; the right mouse button by default) is
+/// held in the world, as the last [`sample`] found: for the crosshair.
+static MOUSE_AIM: AtomicBool = AtomicBool::new(false);
+
+/// Whether mouse and keyboard aim now (see [`MOUSE_AIM`]).
+pub(super) fn mouse_aim() -> bool {
+    MOUSE_AIM.load(Relaxed)
+}
 
 pub(crate) fn closing_key(vk: u8, closing: u32) -> bool {
     match vk {
@@ -2594,6 +2602,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
         *wheel() = Wheel::default();
         crate::native_actions::clear_wheel();
         forget_buttons();
+        MOUSE_AIM.store(false, Relaxed);
         return Some(Sample { pad: PadState::default(), retain_taps: false });
     }
     m.sync_window(hwnd as usize, &LATCHED, taps);
@@ -2657,6 +2666,7 @@ pub(super) fn sample(keys: &[KeyState], taps: &mut Taps) -> Option<Sample> {
     let actual_seat = if in_world { crate::vehicle::seat() } else { Seat::None };
     let context = crate::native_actions::right_stick_context(|| actual_seat);
     let aiming = b.axes[0].iter().copied().any(&held);
+    MOUSE_AIM.store(aiming && in_world, Relaxed);
     let camera_locked = in_world && !unlocked && !radial_wheel
         && (context == StickContext::Minigame
             || (actual_seat == Seat::None && !aiming && !true_cinematic

@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
+use larp_overlay::crosshair::Crosshair;
 use larp_overlay::settings::{Row, Target};
 use larp_overlay::{Notice, PerfView, Point, SettingsView, Theme};
 use super::copy::{self, Output, Pool, Prepared};
@@ -18,6 +19,9 @@ pub(super) enum Place {
     Corner,
     Top,
     Alert,
+    /// The first-person crosshair ([`show_crosshair`]): recorded before
+    /// [`PLACES`], under every panel, and never with F10 open.
+    Crosshair,
 }
 
 // Notices avoid the panels recorded before them. F10 has the advisor's
@@ -28,6 +32,8 @@ enum Scene {
     Settings(SettingsView),
     Perf(PerfView),
     Notice(Notice),
+    /// Sized from the output alone ([`Crosshair::for_height`]).
+    Crosshair,
 }
 
 struct Slot {
@@ -50,7 +56,7 @@ struct Drawn {
     panel: Option<Arc<Prepared>>,
 }
 
-static SLOTS: [Mutex<Option<Slot>>; 4] = [const { Mutex::new(None) }; 4];
+static SLOTS: [Mutex<Option<Slot>>; 5] = [const { Mutex::new(None) }; 5];
 static SHOWN: AtomicU32 = AtomicU32::new(0);
 
 impl Place {
@@ -178,6 +184,7 @@ impl Job {
             Scene::Settings(_) => fit::settings(size, self.output.percent),
             Scene::Perf(view) => fit::corner(size, view.size(), self.output.percent, self.output.position),
             Scene::Notice(view) => fit::notice(size, self.room, view),
+            Scene::Crosshair => fit::crosshair(size, Crosshair::for_height(size.1).side()),
         };
         let Some(fit) = fit else { return Ok(None) };
         static THEME: OnceLock<Theme> = OnceLock::new();
@@ -187,6 +194,8 @@ impl Job {
             Scene::Settings(view) => view.draw_with_opacity(theme, fit.scale, self.output.opacity),
             Scene::Perf(view) => view.draw_with_opacity(theme, fit.scale, self.output.opacity),
             Scene::Notice(view) => view.draw_with_opacity(theme, fit.scale, fit.most, self.output.opacity),
+            // Its own fixed white and opacity: a sight, not a panel.
+            Scene::Crosshair => Crosshair::for_height(size.1).draw(),
         };
         copy::prepare(host, &self.pool, self.output, &picture, fit).map(Some).ok_or(())
     }
@@ -313,6 +322,33 @@ pub(crate) fn show_notice(notice: Notice) {
 
 pub(crate) fn hide_alert() {
     Place::Alert.hide();
+}
+
+/// Shows or hides the first-person crosshair (`larp_hle::crosshair` asks at
+/// every input poll; nothing happens unless the answer changes). The slot,
+/// with the little texture last drawn, stays while hidden: shown again it
+/// is blended at once, with no raster nor upload, until the output's size
+/// changes. Hidden, only the present's one flag is read ([`shown`]).
+pub fn show_crosshair(on: bool) {
+    let bit = 1 << Place::Crosshair as u32;
+    if on == (SHOWN.load(Ordering::Acquire) & bit != 0) {
+        return;
+    }
+    if on {
+        let mut slot = Place::Crosshair.slot();
+        if slot.is_none() {
+            *slot = Some(Slot {
+                scene: Arc::new(Scene::Crosshair), pool: Arc::default(), pending: None, drawn: None, presented: None,
+            });
+        }
+        SHOWN.fetch_or(bit, Ordering::Release);
+    } else {
+        SHOWN.fetch_and(!bit, Ordering::Release);
+    }
+}
+
+pub(crate) fn crosshair_shown() -> bool {
+    SHOWN.load(Ordering::Acquire) & (1 << Place::Crosshair as u32) != 0
 }
 
 /// The progress card is at the top of the picture.

@@ -266,6 +266,10 @@ options! {
         "first_person_fov" => row("First-person field of view",
             "How wide the view is, measured horizontally at 16:9. Zoom still works.")
             .slider().when(|v| v("first_person") > 0.0),
+        "first_person_crosshair" => row("First-person crosshair",
+            "The game draws no crosshair in first person, so a small dot marks the center. While aiming shows it \
+             as you aim on foot (left trigger or right mouse button).")
+            .when(|v| v("first_person") > 0.0),
     }
     MINIMAP("Minimap") {
         "minimap_zoom" => row("Minimap zoom",
@@ -467,6 +471,7 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         ("texture_detail", "2 levels down") => "Quarter",
         ("first_person_vehicles", "first person") => "First person",
         ("first_person_vehicles", "third person") => "Third person",
+        ("first_person_crosshair", "aiming") => "While aiming",
         ("decoration_resolution_shift" | "lens_flares_screen_res_div_exponent", shift) => match shift {
             "0" => "Full",
             "1" => "Half",
@@ -607,6 +612,7 @@ mod tests {
         ]);
         assert_eq!(steps("neural_rendering_scale"), ["25%", "50%", "75%", "100%"]);
         assert_eq!(steps("perf_alerts"), ["Off", "Auto", "Always"]);
+        assert_eq!(steps("first_person_crosshair"), ["Off", "While aiming", "Always"]);
         assert_eq!(steps("display_mode"), ["Windowed", "Borderless"]);
         let scales = steps("scaling_mode");
         assert_eq!(scales[0], "1/2");
@@ -628,6 +634,7 @@ mod tests {
             ("hdr_paper_white", "hdr", true),
             ("first_person_fov", "first_person", true),
             ("first_person_vehicles", "first_person", true),
+            ("first_person_crosshair", "first_person", true),
             ("motion_blur_limit", "motion_blur", true),
             ("motion_blur_scale", "motion_blur", true),
             ("frame_warp_reach", "frame_warp", true),

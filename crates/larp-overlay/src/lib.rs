@@ -1,6 +1,6 @@
 //! The in-game overlays, drawn on the processor: the F9 performance panel
-//! ([`perf`]), the F10 settings ([`settings`]) and the notices at the top of
-//! the picture ([`notice`]).
+//! ([`perf`]), the F10 settings ([`settings`]), the notices at the top of
+//! the picture ([`notice`]) and the first-person crosshair ([`crosshair`]).
 //!
 //! Each panel is a plain value (a *view*) that its owner fills in. A view
 //! says how large it is, draws itself into a [`Picture`] at any scale, and
@@ -11,6 +11,7 @@
 //! Lengths are in design units: pixels of a 1280 x 720 picture.
 
 pub mod canvas;
+pub mod crosshair;
 pub mod geometry;
 pub mod notice;
 pub mod perf;

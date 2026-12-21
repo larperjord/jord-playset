@@ -178,6 +178,11 @@ pub fn first_person_fov() -> Option<f32> {
     (degrees != 0).then_some(f32::from(degrees))
 }
 
+/// `first_person_crosshair` as it stands (kept by [`crate::crosshair`]).
+pub fn first_person_crosshair() -> crate::crosshair::Mode {
+    crate::crosshair::mode()
+}
+
 // The menu writes only the choice. The weather thread owns all game memory changes.
 static RAIN_FIX: AtomicU8 = AtomicU8::new(0);
 static RAIN_HOOK: AtomicBool = AtomicBool::new(false);
@@ -324,6 +329,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         // `perf_alerts` is settings.ini only, like `frame_warp`: no
         // launch variable, nothing in the shader cache's key.
         Target::FirstPersonFov
+        | Target::FirstPersonCrosshair
         | Target::MinimapZoom(_)
         | Target::NeuralRendering
         | Target::NeuralRenderingScale
@@ -397,6 +403,7 @@ fn ours(def: &Setting, value: Option<f64>) {
             crate::firstperson::Vehicles::FirstPerson
         }),
         Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
+        Target::FirstPersonCrosshair => crate::crosshair::set(crate::crosshair::Mode::from_setting(value)),
         Target::MinimapZoom(view) => crate::minimap::set(view, value.map(|v| v as f32)),
         // Read once, at the first translation; the aim vignette by `apps/larp` through
         // [`screen_effect_kept`].
@@ -466,6 +473,9 @@ fn ours_status(def: &Setting) -> String {
         {
             "Needs mouse and keyboard support on build 1.0.2.1. Until then first person stays on in vehicles.".into()
         }
+        Target::FirstPersonCrosshair if !crate::mouselook::pad_screens_supported() => {
+            "Needs game version 1.0.2.1 to tell play from menus. Your choice is saved.".into()
+        }
         Target::StickSensitivity(_) | Target::StickCurve(_) => {
             if crate::mouselook::pad_screens_supported() {
                 String::new()
@@ -476,6 +486,7 @@ fn ours_status(def: &Setting) -> String {
         Target::FirstPerson
         | Target::FirstPersonVehicles
         | Target::FirstPersonFov
+        | Target::FirstPersonCrosshair
         | Target::MinimapZoom(_)
         | Target::ScreenEffect(_)
         | Target::DrawScale
@@ -901,6 +912,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FirstPerson
             | Target::FirstPersonVehicles
             | Target::FirstPersonFov
+            | Target::FirstPersonCrosshair
             | Target::MinimapZoom(_)
             | Target::ScreenEffect(_)
             | Target::DisplayMode
@@ -949,6 +961,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FirstPerson
             | Target::FirstPersonVehicles
             | Target::FirstPersonFov
+            | Target::FirstPersonCrosshair
             | Target::MinimapZoom(_)
             | Target::ScreenEffect(_)
             | Target::DisplayMode
@@ -1987,6 +2000,19 @@ mod tests {
             ours(def, pick.map(|i| def.choices[i].value));
             assert_eq!(larp_gpu::hdr::paper_white(), nits, "{text}");
         }
+    }
+
+    #[test]
+    fn first_person_crosshair_reaches_the_crosshair_at_once() {
+        use crate::crosshair::Mode;
+        let def = SETTINGS.iter().find(|d| d.target == Target::FirstPersonCrosshair).unwrap();
+        assert!(file::default_text().contains("first_person_crosshair = default\n"));
+        for (text, mode) in [("off", Mode::Off), ("always", Mode::Always), ("AIMING", Mode::Aiming), ("default", Mode::Aiming)] {
+            let pick = parse(def, text).unwrap();
+            ours(def, pick.map(|i| def.choices[i].value));
+            assert_eq!(first_person_crosshair(), mode, "{text}");
+        }
+        assert_eq!(parse(def, "sometimes"), None);
     }
 
     #[test]

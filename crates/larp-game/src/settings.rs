@@ -99,6 +99,9 @@ pub enum Target {
     FirstPersonVehicles,
     /// Horizontal field of view in whole degrees at 16:9. Default leaves the camera alone.
     FirstPersonFov,
+    /// The layer's crosshair while first person is held
+    /// (`larp_hle::crosshair::Mode`): 0 off, 1 while aiming, 2 always.
+    FirstPersonCrosshair,
     /// One of the title's screen effects ([`ScreenEffect`]): 0 left out, 1 kept (the
     /// title's own look).
     ScreenEffect(ScreenEffect),
@@ -165,6 +168,7 @@ impl Target {
             Target::FirstPerson => Some("off"),
             Target::FirstPersonVehicles => Some("first person"),
             Target::FirstPersonFov => Some("game"),
+            Target::FirstPersonCrosshair => Some("aiming"),
             Target::MinimapZoom(_) => Some("1x"),
             Target::ScreenEffect(_) => Some("on"),
             Target::DisplayMode => Some("borderless"),
@@ -202,6 +206,7 @@ impl Target {
             | Target::FirstPerson
             | Target::FirstPersonVehicles
             | Target::FirstPersonFov
+            | Target::FirstPersonCrosshair
             | Target::MinimapZoom(_)
             | Target::ScreenEffect(_)
             | Target::DisplayMode
@@ -427,6 +432,9 @@ const PANEL_SCALES: &[Choice] = &[
     c("150%", 1.50),
     c("200%", 2.0),
 ];
+
+/// `first_person_crosshair`: never, while aiming (the default), always.
+const FIRST_PERSON_CROSSHAIR: &[Choice] = &[c("off", 0.0), c("aiming", 1.0), c("always", 2.0)];
 
 /// `perf_alerts`, in the order the launcher and F10 offer them.
 const PERF_ALERTS: &[Choice] = &[c("auto", 1.0), c("always", 2.0), c("off", 0.0)];
@@ -813,6 +821,16 @@ pub const SETTINGS: &[Setting] = &[
             100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
             110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120,
         ],
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "first_person_crosshair",
+        page: Page::Picture,
+        label: "First-person crosshair",
+        about: "A dot at the centre in first person, where the game draws none. While aiming on foot (LT or the aim key), always, or off.",
+        target: Target::FirstPersonCrosshair,
+        choices: FIRST_PERSON_CROSSHAIR,
         when: When::Now,
         env: None,
     },
@@ -1338,6 +1356,20 @@ mod tests {
         // Next to the performance overlay's own option.
         let at = |key| SETTINGS.iter().position(|s| s.key == key).unwrap();
         assert_eq!(at("perf_alerts"), at("panel_scale") + 1);
+    }
+
+    #[test]
+    fn first_person_crosshair_is_a_live_layer_option_after_the_fov() {
+        let def = SETTINGS.iter().find(|s| s.key == "first_person_crosshair").unwrap();
+        assert_eq!((def.page, def.target, def.when, def.env), (Page::Picture, Target::FirstPersonCrosshair, When::Now, None));
+        assert_eq!(def.target.layer_default(), Some("aiming"));
+        assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
+        assert!(def.label.len() < 32 && lines(def.about, 74) <= 2, "{}", def.about);
+        let choices: Vec<(&str, f64)> = def.choices.iter().map(|c| (c.text, c.value)).collect();
+        assert_eq!(choices, [("off", 0.0), ("aiming", 1.0), ("always", 2.0)]);
+        assert!(!def.is_default_value("aiming") && def.is_default_value("default"));
+        let at = |key| SETTINGS.iter().position(|s| s.key == key).unwrap();
+        assert_eq!(at("first_person_crosshair"), at("first_person_fov") + 1);
     }
 
     #[test]

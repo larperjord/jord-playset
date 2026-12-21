@@ -84,6 +84,13 @@ pub fn on() -> bool {
     ON.load(Ordering::Acquire)
 }
 
+/// Whether the layer holds the view mode at first person now: the option
+/// on, and not given back for a seat or a scene ([`selecting`]). For the
+/// crosshair (`crate::crosshair`).
+pub fn held() -> bool {
+    HELD.load(Ordering::Relaxed)
+}
+
 /// `first_person_vehicles`' value (`crate::settings`); takes effect at the
 /// selector's next run.
 pub fn set_vehicles(vehicles: Vehicles) {

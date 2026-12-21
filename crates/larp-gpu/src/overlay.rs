@@ -1,7 +1,8 @@
 //! Host-side panels blended over the completed back buffer, including frame
 //! generation presents. While hidden, the present only reads one flag.
 //! F9 and F10 share a drawing worker. The small notices fit around the
-//! panels actually drawn on this frame.
+//! panels actually drawn on this frame. The first-person crosshair lies
+//! under them all, at the picture's centre.
 
 pub mod advisor;
 mod blend;
@@ -11,9 +12,13 @@ pub mod perf;
 mod places;
 
 pub use perf::settings_stats;
-pub use places::{SettingsTransform, hide, settings_point, settings_point_is_current, settings_transform, show_settings};
+pub use places::{
+    SettingsTransform, hide, settings_point, settings_point_is_current, settings_transform, show_crosshair, show_settings,
+};
 pub(crate) use copy::record;
-pub(crate) use places::{hide_alert, hide_corner, hide_top, menu_shown, show_notice, show_perf, show_progress, shown, top_shown};
+pub(crate) use places::{
+    crosshair_shown, hide_alert, hide_corner, hide_top, menu_shown, show_notice, show_perf, show_progress, shown, top_shown,
+};
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
