@@ -2015,6 +2015,7 @@ impl Hub {
             mnk::refresh_cursor();
         }
         stats::polled();
+        crate::sirens::poll();
         self.deliver(events);
     }
 

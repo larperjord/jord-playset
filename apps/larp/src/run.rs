@@ -310,6 +310,7 @@ pub fn run(
     // The minimap zoom rows (F10), build 1.0.2.1 only. SAFETY: the mapped title image; no title thread runs yet.
     unsafe { larp_hle::minimap::install(&hash, image.base()) };
     larp_hle::native_actions::install_for(&hash, image.base());
+    larp_hle::sirens::install_for(&hash, image.base());
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());
     crate::hooks::reflex(&hash, image.base());
