@@ -257,8 +257,12 @@ options! {
     }
     CAMERA("Camera") {
         "first_person" => row("First-person view",
-            "Shows your character's view on foot and in vehicles. F7 switches views while you play. \
-             Requires game version 1.0.2.1."),
+            "Shows your character's view on foot, and in vehicles unless you choose otherwise below. \
+             F7 switches views while you play. Requires game version 1.0.2.1."),
+        "first_person_vehicles" => row("First-person view in vehicles",
+            "Third person switches to the game's own camera while you sit in any vehicle and back to first \
+             person on foot. Needs mouse and keyboard support.")
+            .when(|v| v("first_person") > 0.0),
         "first_person_fov" => row("First-person field of view",
             "How wide the view is, measured horizontally at 16:9. Zoom still works.")
             .slider().when(|v| v("first_person") > 0.0),
@@ -461,6 +465,8 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         ("upscaler_sharpening", "1") => "1.0",
         ("texture_detail", "1 level down") => "Half",
         ("texture_detail", "2 levels down") => "Quarter",
+        ("first_person_vehicles", "first person") => "First person",
+        ("first_person_vehicles", "third person") => "Third person",
         ("decoration_resolution_shift" | "lens_flares_screen_res_div_exponent", shift) => match shift {
             "0" => "Full",
             "1" => "Half",
@@ -621,6 +627,7 @@ mod tests {
             ("hdr_black_level", "hdr", true),
             ("hdr_paper_white", "hdr", true),
             ("first_person_fov", "first_person", true),
+            ("first_person_vehicles", "first_person", true),
             ("motion_blur_limit", "motion_blur", true),
             ("motion_blur_scale", "motion_blur", true),
             ("frame_warp_reach", "frame_warp", true),

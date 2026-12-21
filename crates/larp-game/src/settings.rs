@@ -93,6 +93,10 @@ pub enum Target {
     TextureDetail,
     /// The title's first-person camera: 0 off, 1 on.
     FirstPerson,
+    /// The view in a vehicle while first person is on
+    /// (`larp_hle::firstperson::Vehicles`): 0 first person, 1 the title's
+    /// own (third person).
+    FirstPersonVehicles,
     /// Horizontal field of view in whole degrees at 16:9. Default leaves the camera alone.
     FirstPersonFov,
     /// One of the title's screen effects ([`ScreenEffect`]): 0 left out, 1 kept (the
@@ -159,6 +163,7 @@ impl Target {
             Target::FrameGenerator => Some("DLSS where the card has it, else FSR"),
             Target::TextureDetail => Some("full"),
             Target::FirstPerson => Some("off"),
+            Target::FirstPersonVehicles => Some("first person"),
             Target::FirstPersonFov => Some("game"),
             Target::MinimapZoom(_) => Some("1x"),
             Target::ScreenEffect(_) => Some("on"),
@@ -195,6 +200,7 @@ impl Target {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::FirstPersonVehicles
             | Target::FirstPersonFov
             | Target::MinimapZoom(_)
             | Target::ScreenEffect(_)
@@ -778,11 +784,21 @@ pub const SETTINGS: &[Setting] = &[
         key: "first_person",
         page: Page::Picture,
         label: "First-person view",
-        about: "Switches to the character's view on foot and while driving. F7 also toggles it. Game build 1.0.2.1 only.",
+        about: "The character's view on foot, and in vehicles unless first_person_vehicles is third person. F7 also toggles it. Game build 1.0.2.1 only.",
         target: Target::FirstPerson,
         choices: SWITCH,
         when: When::Now,
         env: Some("LARP_FIRST_PERSON"),
+    },
+    Setting {
+        key: "first_person_vehicles",
+        page: Page::Picture,
+        label: "First-person view in vehicles",
+        about: "While first person is on: first person in vehicles too, or the game's own third-person view in any seat. Third person needs mouse and keyboard on.",
+        target: Target::FirstPersonVehicles,
+        choices: &[c("first person", 0.0), c("third person", 1.0)],
+        when: When::Now,
+        env: Some("LARP_FIRST_PERSON_VEHICLES"),
     },
     Setting {
         key: "first_person_fov",

@@ -283,7 +283,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             _ => None,
         },
         // One of the option's own values, by its text.
-        Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::Reflex | Target::FirstPersonVehicles => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
         // `frame_warp` is intentionally settings-only (`env: None`).
         Target::FrameWarp => None,
         // Degrees, using the exact same parse + clamp policy as `larp_gpu::framewarp`.
@@ -391,6 +391,11 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::FrameGenerator => larp_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
         Target::TextureDetail => larp_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
+        Target::FirstPersonVehicles => crate::firstperson::set_vehicles(if value == Some(1.0) {
+            crate::firstperson::Vehicles::ThirdPerson
+        } else {
+            crate::firstperson::Vehicles::FirstPerson
+        }),
         Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
         Target::MinimapZoom(view) => crate::minimap::set(view, value.map(|v| v as f32)),
         // Read once, at the first translation; the aim vignette by `apps/larp` through
@@ -455,6 +460,12 @@ fn ours_status(def: &Setting) -> String {
         Target::CrowdDensity => crate::population::crowd_status(),
         Target::TrafficDensity => crate::population::traffic_status(),
         Target::PerfAlerts => larp_gpu::overlay::advisor::status(),
+        Target::FirstPersonVehicles
+            if crate::firstperson::vehicles() == crate::firstperson::Vehicles::ThirdPerson
+                && !crate::vehicle::seat_known() =>
+        {
+            "Needs mouse and keyboard support on build 1.0.2.1. Until then first person stays on in vehicles.".into()
+        }
         Target::StickSensitivity(_) | Target::StickCurve(_) => {
             if crate::mouselook::pad_screens_supported() {
                 String::new()
@@ -463,6 +474,7 @@ fn ours_status(def: &Setting) -> String {
             }
         }
         Target::FirstPerson
+        | Target::FirstPersonVehicles
         | Target::FirstPersonFov
         | Target::MinimapZoom(_)
         | Target::ScreenEffect(_)
@@ -887,6 +899,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::FirstPersonVehicles
             | Target::FirstPersonFov
             | Target::MinimapZoom(_)
             | Target::ScreenEffect(_)
@@ -934,6 +947,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::FrameGenerator
             | Target::TextureDetail
             | Target::FirstPerson
+            | Target::FirstPersonVehicles
             | Target::FirstPersonFov
             | Target::MinimapZoom(_)
             | Target::ScreenEffect(_)
