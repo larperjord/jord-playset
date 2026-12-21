@@ -20,7 +20,12 @@
 //!    container the title constructed since start (the constructor
 //!    `0x145c708f0` is hooked at its entry to record `this` and the caller,
 //!    the destructor `0x14375fb80` to forget it), checks each defensively,
-//!    and logs once what it found (always on, cheap).
+//!    and logs once what it found (cheap).
+//!
+//! Without `LARP_SIREN_LIGHTS` (unset or empty) the module is inert: nothing
+//! is hooked, nothing is logged, and `poll` returns after one atomic load.
+//! Any set value, `1` or `1.0` included, installs the probe; only a factor
+//! above 1.0 also writes.
 //! 2. With a factor above 1.0 it multiplies `intensity` by the factor and
 //!    the corona intensity by its square root for siren lights with `light`
 //!    set, in every container that passes the checks. A side table keyed
@@ -119,14 +124,24 @@ fn parse_factor(raw: Option<&str>) -> Option<f32> {
     (v > 1.0).then_some(v)
 }
 
+/// Whether `LARP_SIREN_LIGHTS` asks for the module at all: set and not
+/// empty (any value, `1` or `1.0` included, keeps the probe).
+fn requested(raw: Option<&str>) -> bool {
+    raw.is_some_and(|r| !r.trim().is_empty())
+}
+
 fn factor() -> f32 {
     f32::from_bits(FACTOR.load(Ordering::Relaxed))
 }
 
 /// Installs the container probe (and, with `LARP_SIREN_LIGHTS` above 1.0,
-/// the scaling) on build 1.0.2.1. Call before the title runs.
+/// the scaling) on build 1.0.2.1. Call before the title runs. Does nothing
+/// at all (no hook, no log line) while `LARP_SIREN_LIGHTS` is unset or empty.
 pub fn install_for(blake3_hex: &str, base: usize) {
     let raw = std::env::var("LARP_SIREN_LIGHTS").ok();
+    if !requested(raw.as_deref()) {
+        return;
+    }
     let factor = parse_factor(raw.as_deref());
     if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
         if factor.is_some() {
@@ -134,7 +149,7 @@ pub fn install_for(blake3_hex: &str, base: usize) {
         }
         return;
     }
-    if raw.as_deref().is_some_and(|r| !r.trim().is_empty()) && factor.is_none() {
+    if factor.is_none() {
         tracing::info!(value = raw.as_deref().unwrap_or(""), "siren lights: LARP_SIREN_LIGHTS is 1.0 or not a number, nothing is written");
     }
     // SAFETY: the mapped image of build 1.0.2.1; `.text` reads of fixed length.
@@ -232,7 +247,9 @@ fn in_play(base: usize) -> bool {
 }
 
 /// Called from a frequent poll that runs while the title plays (the pad
-/// poll); returns at once unless a pass is due.
+/// poll); returns at once unless a pass is due. `BASE` is only set by a
+/// completed `install_for`, so without `LARP_SIREN_LIGHTS` (or on another
+/// build) this is one atomic load and a return.
 pub fn poll() {
     let base = BASE.load(Ordering::Acquire);
     if base == 0 {
@@ -648,6 +665,17 @@ mod tests {
         assert_eq!(parse_factor(Some(" 2 ")), Some(2.0));
         assert_eq!(parse_factor(Some("9")), Some(3.0));
         assert_eq!(parse_factor(Some("inf")), None);
+    }
+
+    #[test]
+    fn sirens_requested_only_when_set() {
+        assert!(!requested(None));
+        assert!(!requested(Some("")));
+        assert!(!requested(Some("  ")));
+        assert!(requested(Some("1")));
+        assert!(requested(Some("1.0")));
+        assert!(requested(Some("2")));
+        assert!(requested(Some("abc")));
     }
 
     #[test]
