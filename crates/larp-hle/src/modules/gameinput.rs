@@ -416,7 +416,34 @@ fn hotkeys_and_menu(
     chord: bool,
 ) -> (Option<PadState>, Vec<KeyState>) {
     let (pad, keys) = menu_input(pad, perf_key(keys), back, chord);
-    (pad, alert_key(keys))
+    (pad, free_memory_key(alert_key(keys)))
+}
+
+/// The "free video memory" key, F12 (`larp_gpu::cardmem::free_memory`):
+/// each press has the layer give back what it can of the card's memory
+/// for a few seconds, for a run whose frame rate fell when the system moved
+/// memory to the PC's (after upscaler mode changes, for one). F12, as F5
+/// to F11 are taken (the advisor's key above). Like the advisor's key it
+/// comes after the settings menu, whose key rebinding hears it first. The
+/// title is not given the key.
+const FREE_MEMORY_KEY: u8 = 0x7B;
+
+fn free_memory_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+    static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let held = keys.iter().any(|k| k.virtual_key == FREE_MEMORY_KEY);
+    if HELD.swap(held, Ordering::Relaxed) != held && held {
+        tracing::info!("free video memory: F12 pressed");
+        larp_gpu::cardmem::free_memory();
+    }
+    keys.retain(|k| k.virtual_key != FREE_MEMORY_KEY);
+    keys
+}
+
+#[test]
+fn the_free_memory_key_is_f12_and_no_other_hotkey() {
+    assert_eq!(mnk::vk_name(FREE_MEMORY_KEY), "F12");
+    assert!(!(0x74..=0x79).contains(&FREE_MEMORY_KEY));
+    assert_ne!(FREE_MEMORY_KEY, ALERT_KEY);
 }
 
 fn alert_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
