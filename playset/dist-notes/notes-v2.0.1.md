@@ -27,7 +27,8 @@ hardware, change the rows the README lists under "Change the defaults".
   own rain.
 - **Siren light strength (experimental, no effect yet).** `LARP_SIREN_LIGHTS=2` in the defaults is meant to make
   emergency-vehicle siren lights twice as strong (their glare by less). The game's siren settings haven't been
-  found in memory yet, so it changes nothing so far and only logs `siren lights:` lines. It writes to the game's
+  found in memory yet, so it changes nothing so far and only logs `siren lights:` lines (this build also
+  records, read only, whether the game builds siren settings records at all; on my PC it builds none). It writes to the game's
   memory only after the data passes its checks. `LARP_SIREN_LIGHTS=` in `user.env` switches it and its probe
   off; without the variable the code does nothing at all.
 - `LARP_FIRST_PERSON_TRACE=1` (off unless you set it) logs each first-person camera decision, for reporting a
@@ -69,5 +70,5 @@ on. The first start may take a little longer than usual while the warm-start lis
 Needs a processor with AVX2 (x86-64-v3), as VODKA's own builds do.
 
 ## SHA-256
-    CC4A49507D4E93008E4DE0B803CAEF29327A01EB1A4355F0F525B0613238D201  jords-playset-v2.0.1-windows-amd.zip
-    13C976A91BECFE6EC364B75FB54E96F479EB8B6DAC8FA7928F337C6288AF6E72  vodka.exe (inside the zip)
+    906F1EB892B17C936C4A09572F004DF0A67BAF06313B8502450C155ECFDCA9E1  jords-playset-v2.0.1-windows-amd.zip
+    E8B8AEEA3D499885883CD1D3DF48C66E5DCC3B6316FF3DD2BEFEA69CC9D87B31  vodka.exe (inside the zip)
