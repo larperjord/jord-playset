@@ -14,13 +14,31 @@
 //!
 //! Where the loaded data lives is not known from the executable alone: the
 //! only static instance (`0x148fe0738`, built by the static initialiser) is
-//! referenced by nothing else. So this module is also the probe:
+//! referenced by nothing else (its only other reference is the atexit
+//! destructor), the vtable only by the constructor and destructor, and the
+//! parser's factory `0x14375f570` calls the hooked constructor. Three play
+//! sessions recorded that static instance as the only container ever built,
+//! always empty. So the container looks unused by this title. A
+//! `sirenSettings` (the 0x5e8-byte element itself) is only ever built by
+//! its constructor `0x14375f270`, whose only callers are the parser's two
+//! factories (`0x14375f220` allocates one, `0x14375f250` constructs one in
+//! place, e.g. an array element). The only `sirenSettings` member any parser
+//! structure declares is the container's array (a carvariations entry only
+//! holds a u8 id at `+0x6a`). So this module is also the probe:
 //!
 //! 1. Every few seconds in the world it reads the static instance and every
 //!    container the title constructed since start (the constructor
 //!    `0x145c708f0` is hooked at its entry to record `this` and the caller,
 //!    the destructor `0x14375fb80` to forget it), checks each defensively,
 //!    and logs once what it found (cheap).
+//! 1b. The `sirenSettings` constructor is hooked too: every siren settings
+//!    the title builds is recorded (address, time, caller); the parser's
+//!    destruct callback `0x14375f260` and the container destructor forget
+//!    them. In the world, records `0x5e8` apart are grouped into runs (an
+//!    array), every element is checked, and what validates is logged (a few
+//!    times, when it changes). This is read only: nothing found this way is
+//!    written. Without a single construction after 60 s in the world it
+//!    warns that the title's siren data does not come from `sirenSettings`.
 //!
 //! Without `LARP_SIREN_LIGHTS` (unset or empty) the module is inert: nothing
 //! is hooked, nothing is logged, and `poll` returns after one atomic load.
@@ -61,11 +79,29 @@ const STATIC_INIT_LEA_BYTES: [u8; 7] = [0x48, 0x8d, 0x0d, 0xfb, 0x07, 0x37, 0x03
 const STATIC_INSTANCE: usize = 0x08fe_0738;
 const VTABLE: usize = 0x0650_3170;
 
+/// `sirenSettings` itself: its constructor (`push rsi; push rdi; sub rsp,
+/// 0x28` hooked), the parser's factory that allocates 0x5e8 bytes and calls
+/// it (`push rsi; sub rsp, 0x20` hooked; then `mov ecx, 0x5e8`), and the
+/// parser's destruct callback (`mov rcx, [rdx + 0x5e0]` hooked, then a jump
+/// to the name's destructor; the object is `rdx`).
+const SETTINGS_CTOR: usize = 0x0375_f270;
+const SETTINGS_CTOR_BYTES: [u8; 12] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x31, 0xff, 0x48, 0x89, 0xce, 0x89];
+const SETTINGS_CTOR_HOOKED: usize = 6;
+const SETTINGS_NEW: usize = 0x0375_f220;
+const SETTINGS_NEW_BYTES: [u8; 12] = [0x56, 0x48, 0x83, 0xec, 0x20, 0xb9, 0xe8, 0x05, 0x00, 0x00, 0xba, 0x08];
+const SETTINGS_NEW_HOOKED: usize = 5;
+const SETTINGS_DESTRUCT: usize = 0x0375_f260;
+const SETTINGS_DESTRUCT_BYTES: [u8; 8] = [0x48, 0x8b, 0x8a, 0xe0, 0x05, 0x00, 0x00, 0xe9];
+const SETTINGS_DESTRUCT_HOOKED: usize = 7;
+
 const SIRENS_ARRAY_OFF: usize = 0x38;
 const SETTINGS_SIZE: usize = 0x5e8;
 const LIGHTS_OFF: usize = 0x3c;
 const LIGHT_SIZE: usize = 0x48;
 const LIGHTS: usize = 20;
+/// The light array is a fixed array of 20 with its count (u32) after it;
+/// the constructor sets 20.
+const LIGHT_COUNT_OFF: usize = 0x5dc;
 const NAME_OFF: usize = 0x5e0;
 const USE_REAL_LIGHTS_OFF: usize = 0x38;
 const CORONA_INTENSITY: usize = 0x28;
@@ -84,6 +120,12 @@ const LOCAL_PLAYER: usize = 0x0ab5_6e38;
 const PASS_EVERY_MS: u64 = 5_000;
 const WARN_AFTER_MS: u64 = 60_000;
 const MAX_RECORDS: usize = 64;
+const MAX_SETTINGS_RECORDS: usize = 4096;
+const MAX_CALLERS: usize = 16;
+/// How many times the recorded `sirenSettings` are logged (when they change).
+const MAX_RUN_LOGS: usize = 6;
+/// Runs described one by one in that log line.
+const RUNS_DESCRIBED: usize = 6;
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 /// The factor as f32 bits; 1.0 writes nothing.
@@ -107,6 +149,21 @@ struct Record {
 
 static RECORDS: Mutex<Vec<Record>> = Mutex::new(Vec::new());
 static DROPPED_RECORDS: AtomicUsize = AtomicUsize::new(0);
+
+/// Every `sirenSettings` constructed and not yet destructed (as far as the
+/// hooks see), and counters for the log.
+static SETTINGS_RECORDS: Mutex<Vec<Record>> = Mutex::new(Vec::new());
+static SETTINGS_HOOKED: AtomicBool = AtomicBool::new(false);
+static SETTINGS_CONSTRUCTED: AtomicUsize = AtomicUsize::new(0);
+static SETTINGS_DROPPED: AtomicUsize = AtomicUsize::new(0);
+static SETTINGS_RELEASED: AtomicUsize = AtomicUsize::new(0);
+/// (return address RVA, calls) of the constructor and of the allocating factory.
+static CTOR_CALLERS: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new());
+static NEW_CALLERS: Mutex<Vec<(usize, u32)>> = Mutex::new(Vec::new());
+/// (records, runs, valid, invalid) last logged.
+static LAST_RUNS: Mutex<Option<(usize, usize, usize, usize)>> = Mutex::new(None);
+static RUN_LOGS: AtomicUsize = AtomicUsize::new(0);
+static NONE_WARNED: AtomicBool = AtomicBool::new(false);
 static TABLE: LazyLock<Mutex<SideTable>> = LazyLock::new(|| Mutex::new(SideTable::default()));
 
 fn now_ms() -> u64 {
@@ -180,10 +237,57 @@ pub fn install_for(blake3_hex: &str, base: usize) {
             "siren lights: container constructor/destructor not hooked, only the static instance is probed"
         ),
     }
+    install_settings_hooks(base);
     tracing::info!(
         factor = factor.unwrap_or(1.0),
         writes = factor.is_some(),
         "siren lights: probe installed (siren settings containers checked every 5 s in the world)"
+    );
+}
+
+/// Hooks the `sirenSettings` constructor and, for the log only, the parser's
+/// allocating factory and destruct callback. Each is checked against its
+/// bytes first; a mismatch leaves that one alone (the container probe and
+/// the scaling do not depend on these).
+fn install_settings_hooks(base: usize) {
+    // SAFETY: the mapped image of build 1.0.2.1; `.text` reads of fixed length.
+    let ctor_shape = unsafe { bytes_at(base + SETTINGS_CTOR, SETTINGS_CTOR_BYTES.len()) == SETTINGS_CTOR_BYTES };
+    if !ctor_shape {
+        tracing::warn!("siren lights: the sirenSettings constructor is not this build's shape, constructions are not recorded");
+        return;
+    }
+    // SAFETY: build 1.0.2.1 image, no title thread runs yet; `hook_entry`
+    // compares the prologue before writing.
+    let ctor = unsafe {
+        callhook::hook_entry(base + SETTINGS_CTOR, &SETTINGS_CTOR_BYTES[..SETTINGS_CTOR_HOOKED], settings_ctor_entered)
+    };
+    if let Err(e) = ctor {
+        tracing::warn!(error = %e, "siren lights: sirenSettings constructor not hooked, constructions are not recorded");
+        return;
+    }
+    SETTINGS_HOOKED.store(true, Ordering::Relaxed);
+    // SAFETY: as above.
+    let new = unsafe { bytes_at(base + SETTINGS_NEW, SETTINGS_NEW_BYTES.len()) == SETTINGS_NEW_BYTES }
+        // SAFETY: as above.
+        && unsafe {
+            callhook::hook_entry(base + SETTINGS_NEW, &SETTINGS_NEW_BYTES[..SETTINGS_NEW_HOOKED], settings_new_entered)
+        }
+        .is_ok();
+    // SAFETY: as above.
+    let destruct = unsafe { bytes_at(base + SETTINGS_DESTRUCT, SETTINGS_DESTRUCT_BYTES.len()) == SETTINGS_DESTRUCT_BYTES }
+        // SAFETY: as above.
+        && unsafe {
+            callhook::hook_entry(
+                base + SETTINGS_DESTRUCT,
+                &SETTINGS_DESTRUCT_BYTES[..SETTINGS_DESTRUCT_HOOKED],
+                settings_destruct_entered,
+            )
+        }
+        .is_ok();
+    tracing::info!(
+        factory = new,
+        destruct,
+        "siren lights: sirenSettings constructor hooked (every siren settings the title builds is recorded, read only)"
     );
 }
 
@@ -205,7 +309,7 @@ unsafe extern "C" fn ctor_entered(regs: *mut Regs) {
     };
     let _ = std::panic::catch_unwind(|| {
         let mut r = RECORDS.lock().unwrap_or_else(|e| e.into_inner());
-        if !push_record(&mut r, rec) {
+        if !push_record(&mut r, rec, MAX_RECORDS) {
             DROPPED_RECORDS.fetch_add(1, Ordering::Relaxed);
         }
     });
@@ -216,20 +320,100 @@ unsafe extern "C" fn dtor_entered(regs: *mut Regs) {
     let at = unsafe { (*regs).rcx } as usize;
     let _ = std::panic::catch_unwind(|| {
         RECORDS.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| r.at != at);
+        forget_settings_in(at);
     });
 }
 
-/// Adds `rec` (replacing a record of the same address); `false` when full.
-fn push_record(list: &mut Vec<Record>, rec: Record) -> bool {
+/// The container at `container` is being destroyed: its siren settings
+/// array goes with it (the destructor frees it without the parser's
+/// destruct callback), so forget the records inside that array.
+fn forget_settings_in(container: usize) {
+    if !ptr_ok(container) || !mapped(container, 0xe8, false) {
+        return;
+    }
+    // SAFETY: `container..container + 0xe8` is committed and readable.
+    let (array, cap) = unsafe {
+        (
+            ((container + SIRENS_ARRAY_OFF) as *const usize).read_unaligned(),
+            ((container + SIRENS_ARRAY_OFF + 10) as *const u16).read_unaligned(),
+        )
+    };
+    if array == 0 || cap == 0 {
+        return;
+    }
+    let end = array.saturating_add(usize::from(cap) * SETTINGS_SIZE);
+    SETTINGS_RECORDS.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| r.at < array || r.at >= end);
+}
+
+unsafe extern "C" fn settings_ctor_entered(regs: *mut Regs) {
+    // SAFETY: `callhook`'s saved registers.
+    let regs = unsafe { &*regs };
+    let base = BASE.load(Ordering::Relaxed);
+    let rec = Record {
+        at: regs.rcx as usize,
+        ms: now_ms(),
+        caller_rva: (regs.ret as usize).wrapping_sub(base),
+    };
+    SETTINGS_CONSTRUCTED.fetch_add(1, Ordering::Relaxed);
+    let _ = std::panic::catch_unwind(|| {
+        {
+            let mut r = SETTINGS_RECORDS.lock().unwrap_or_else(|e| e.into_inner());
+            if !push_record(&mut r, rec, MAX_SETTINGS_RECORDS) {
+                SETTINGS_DROPPED.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        count_caller(&mut CTOR_CALLERS.lock().unwrap_or_else(|e| e.into_inner()), rec.caller_rva);
+    });
+}
+
+unsafe extern "C" fn settings_new_entered(regs: *mut Regs) {
+    // SAFETY: `callhook`'s saved registers.
+    let ret = unsafe { (*regs).ret } as usize;
+    let rva = ret.wrapping_sub(BASE.load(Ordering::Relaxed));
+    let _ = std::panic::catch_unwind(|| {
+        count_caller(&mut NEW_CALLERS.lock().unwrap_or_else(|e| e.into_inner()), rva);
+    });
+}
+
+unsafe extern "C" fn settings_destruct_entered(regs: *mut Regs) {
+    // SAFETY: `callhook`'s saved registers; the callback's object is `rdx`.
+    let at = unsafe { (*regs).rdx } as usize;
+    SETTINGS_RELEASED.fetch_add(1, Ordering::Relaxed);
+    let _ = std::panic::catch_unwind(|| {
+        SETTINGS_RECORDS.lock().unwrap_or_else(|e| e.into_inner()).retain(|r| r.at != at);
+    });
+}
+
+/// Adds `rec` (replacing a record of the same address); `false` when the
+/// list already holds `cap` records.
+fn push_record(list: &mut Vec<Record>, rec: Record, cap: usize) -> bool {
     if let Some(r) = list.iter_mut().find(|r| r.at == rec.at) {
         *r = rec;
         return true;
     }
-    if list.len() >= MAX_RECORDS {
+    if list.len() >= cap {
         return false;
     }
     list.push(rec);
     true
+}
+
+/// Counts one call from `rva` (at most `MAX_CALLERS` distinct callers).
+fn count_caller(list: &mut Vec<(usize, u32)>, rva: usize) {
+    if let Some(e) = list.iter_mut().find(|e| e.0 == rva) {
+        e.1 = e.1.saturating_add(1);
+        return;
+    }
+    if list.len() < MAX_CALLERS {
+        list.push((rva, 1));
+    }
+}
+
+/// The most frequent callers first, at most eight, as `rva x calls`.
+fn format_callers(list: &[(usize, u32)]) -> String {
+    let mut v = list.to_vec();
+    v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    v.iter().take(8).map(|(rva, n)| format!("{rva:#x}x{n}")).collect::<Vec<_>>().join(",")
 }
 
 fn in_play(base: usize) -> bool {
@@ -297,6 +481,7 @@ fn pass(base: usize, in_world_ms: u64) {
             "siren lights: in the world, containers the title constructed so far"
         );
     }
+    recorded_settings_pass(in_world_ms);
     let mut candidates = vec![(base + STATIC_INSTANCE, Source::Static)];
     for r in &records {
         if r.at != base + STATIC_INSTANCE {
@@ -406,6 +591,138 @@ fn read_container(base: usize, at: usize) -> Result<Container, String> {
     Ok(Container { array, settings })
 }
 
+/// Groups addresses into runs of consecutive elements `SETTINGS_SIZE`
+/// apart, as (first address, count), in address order (duplicates count
+/// once).
+fn runs(addrs: &[usize]) -> Vec<(usize, usize)> {
+    let mut sorted = addrs.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for a in sorted {
+        if let Some(last) = out.last_mut()
+            && last.0.checked_add(last.1 * SETTINGS_SIZE) == Some(a)
+        {
+            last.1 += 1;
+            continue;
+        }
+        out.push((a, 1));
+    }
+    out
+}
+
+/// Reads and checks the `count` elements from `start` one by one: the bytes
+/// of those that validate, and the first failure (address and reason).
+fn evaluate_run(start: usize, count: usize) -> (Vec<Vec<u8>>, Option<String>) {
+    let mut valid = Vec::new();
+    let mut first_failure = None;
+    let whole = ptr_ok(start) && count.checked_mul(SETTINGS_SIZE).is_some_and(|len| mapped(start, len, false));
+    for i in 0..count {
+        let at = start + i * SETTINGS_SIZE;
+        if !whole && !(ptr_ok(at) && mapped(at, SETTINGS_SIZE, false)) {
+            if first_failure.is_none() {
+                first_failure = Some(format!("{at:#x}: not mapped"));
+            }
+            continue;
+        }
+        // SAFETY: `at..at + SETTINGS_SIZE` is committed and readable.
+        let bytes = unsafe { bytes_at(at, SETTINGS_SIZE) }.to_vec();
+        match check_settings(&bytes) {
+            Ok(()) => valid.push(bytes),
+            Err(why) => {
+                if first_failure.is_none() {
+                    first_failure = Some(format!("{at:#x}: {why}"));
+                }
+            }
+        }
+    }
+    (valid, first_failure)
+}
+
+/// The recorded `sirenSettings` (read only): runs, what validates, who
+/// built them; logged when that changes, at most `MAX_RUN_LOGS` times.
+fn recorded_settings_pass(in_world_ms: u64) {
+    if !SETTINGS_HOOKED.load(Ordering::Relaxed) {
+        return;
+    }
+    let constructed = SETTINGS_CONSTRUCTED.load(Ordering::Relaxed);
+    if constructed == 0 {
+        if in_world_ms >= WARN_AFTER_MS && !NONE_WARNED.swap(true, Ordering::Relaxed) {
+            tracing::warn!(
+                "siren lights: no sirenSettings was constructed since start (the parser never built one), the title's siren lights do not come from sirenSettings"
+            );
+        }
+        return;
+    }
+    if RUN_LOGS.load(Ordering::Relaxed) >= MAX_RUN_LOGS {
+        return;
+    }
+    let records = SETTINGS_RECORDS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let by_at: HashMap<usize, Record> = records.iter().map(|r| (r.at, *r)).collect();
+    let addrs: Vec<usize> = records.iter().map(|r| r.at).collect();
+    let mut all_runs = runs(&addrs);
+    // Largest first.
+    all_runs.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let mut valid_settings: Vec<Vec<u8>> = Vec::new();
+    let mut invalid = 0usize;
+    let mut described: Vec<String> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    for (k, &(start, count)) in all_runs.iter().enumerate() {
+        let (valid, failure) = evaluate_run(start, count);
+        invalid += count - valid.len();
+        if k < RUNS_DESCRIBED {
+            let rec = by_at.get(&start);
+            described.push(format!(
+                "{start:#x}x{count} valid {} at {}ms by {:#x}",
+                valid.len(),
+                rec.map_or(0, |r| r.ms),
+                rec.map_or(0, |r| r.caller_rva)
+            ));
+        }
+        if let Some(f) = failure
+            && failures.len() < 4
+        {
+            failures.push(f);
+        }
+        valid_settings.extend(valid);
+    }
+    let summary = (records.len(), all_runs.len(), valid_settings.len(), invalid);
+    {
+        let mut last = LAST_RUNS.lock().unwrap_or_else(|e| e.into_inner());
+        if *last == Some(summary) {
+            return;
+        }
+        *last = Some(summary);
+    }
+    RUN_LOGS.fetch_add(1, Ordering::Relaxed);
+    let s = stats(&valid_settings);
+    let ids: Vec<u8> = valid_settings.iter().take(12).map(|b| b[0]).collect();
+    let ctor_callers = format_callers(&CTOR_CALLERS.lock().unwrap_or_else(|e| e.into_inner()));
+    let new_callers = format_callers(&NEW_CALLERS.lock().unwrap_or_else(|e| e.into_inner()));
+    tracing::info!(
+        constructed,
+        live = records.len(),
+        dropped = SETTINGS_DROPPED.load(Ordering::Relaxed),
+        released = SETTINGS_RELEASED.load(Ordering::Relaxed),
+        runs = all_runs.len(),
+        valid = valid_settings.len(),
+        invalid,
+        lights = valid_settings.len() * LIGHTS,
+        with_light = s.lit,
+        intensity_min = s.min_i,
+        intensity_max = s.max_i,
+        intensity_mean = s.mean_i,
+        corona_min = s.min_c,
+        corona_max = s.max_c,
+        first_ids = ?ids,
+        largest = %described.join("; "),
+        failures = %failures.join("; "),
+        ctor_callers = %ctor_callers,
+        new_callers = %new_callers,
+        "siren lights: sirenSettings the title constructed (read only, nothing written to them)"
+    );
+}
+
 fn check_header(vtable: usize, want_vtable: usize, array: usize, count: u16, cap: u16) -> Result<(), &'static str> {
     if vtable != want_vtable {
         return Err("vtable differs");
@@ -449,6 +766,10 @@ fn check_settings(b: &[u8]) -> Result<(), &'static str> {
     }
     if b[USE_REAL_LIGHTS_OFF] > 1 {
         return Err("useRealLights not a bool");
+    }
+    let light_count = u32::from_le_bytes(b[LIGHT_COUNT_OFF..LIGHT_COUNT_OFF + 4].try_into().unwrap());
+    if light_count > LIGHTS as u32 {
+        return Err("light count over 20");
     }
     let name = usize::from_le_bytes(b[NAME_OFF..NAME_OFF + 8].try_into().unwrap());
     if name != 0 && !(name >= 0x1_0000 && (name >> 47) == 0) {
@@ -763,11 +1084,75 @@ mod tests {
     fn sirens_records_cap_and_replace() {
         let mut v = Vec::new();
         for i in 0..MAX_RECORDS {
-            assert!(push_record(&mut v, Record { at: 0x1000 + i * 8, ms: 1, caller_rva: 0 }));
+            assert!(push_record(&mut v, Record { at: 0x1000 + i * 8, ms: 1, caller_rva: 0 }, MAX_RECORDS));
         }
-        assert!(!push_record(&mut v, Record { at: 0x9_0000, ms: 1, caller_rva: 0 }));
-        assert!(push_record(&mut v, Record { at: 0x1000, ms: 9, caller_rva: 4 }));
+        assert!(!push_record(&mut v, Record { at: 0x9_0000, ms: 1, caller_rva: 0 }, MAX_RECORDS));
+        assert!(push_record(&mut v, Record { at: 0x1000, ms: 9, caller_rva: 4 }, MAX_RECORDS));
         assert_eq!(v.len(), MAX_RECORDS);
         assert_eq!(v[0].ms, 9);
+        // A larger cap takes more.
+        assert!(push_record(&mut v, Record { at: 0x9_0000, ms: 1, caller_rva: 0 }, MAX_SETTINGS_RECORDS));
+        assert_eq!(v.len(), MAX_RECORDS + 1);
+    }
+
+    #[test]
+    fn sirens_light_count_checked() {
+        let mut b = settings(4, &[(0, 2.0, 1.0)]);
+        b[LIGHT_COUNT_OFF..LIGHT_COUNT_OFF + 4].copy_from_slice(&20u32.to_le_bytes());
+        assert_eq!(check_settings(&b), Ok(()));
+        b[LIGHT_COUNT_OFF..LIGHT_COUNT_OFF + 4].copy_from_slice(&21u32.to_le_bytes());
+        assert_eq!(check_settings(&b), Err("light count over 20"));
+    }
+
+    #[test]
+    fn sirens_runs_group_consecutive_elements() {
+        let s = SETTINGS_SIZE;
+        let a = 0x10_0000usize;
+        let b = 0x20_0000usize;
+        let c = 0x30_0000usize;
+        let got = runs(&[a + 2 * s, a, a + s, b, b, c + s, c + 3 * s]);
+        assert_eq!(got, vec![(a, 3), (b, 1), (c + s, 1), (c + 3 * s, 1)]);
+        assert!(runs(&[]).is_empty());
+        // No overflow at the top of the address space.
+        assert_eq!(runs(&[usize::MAX - 4, usize::MAX]), vec![(usize::MAX - 4, 1), (usize::MAX, 1)]);
+    }
+
+    #[test]
+    fn sirens_callers_counted_and_capped() {
+        let mut v = Vec::new();
+        count_caller(&mut v, 0x10);
+        count_caller(&mut v, 0x20);
+        count_caller(&mut v, 0x20);
+        assert_eq!(v, vec![(0x10, 1), (0x20, 2)]);
+        assert_eq!(format_callers(&v), "0x20x2,0x10x1");
+        for i in 0..MAX_CALLERS * 2 {
+            count_caller(&mut v, 0x1000 + i);
+        }
+        assert_eq!(v.len(), MAX_CALLERS);
+        // A known caller is still counted when the list is full.
+        count_caller(&mut v, 0x10);
+        assert_eq!(v[0], (0x10, 2));
+    }
+
+    #[test]
+    fn sirens_run_in_a_buffer_evaluates_each_element() {
+        let mut array = vec![0u64; 3 * SETTINGS_SIZE / 8];
+        let bytes = unsafe { std::slice::from_raw_parts_mut(array.as_mut_ptr().cast::<u8>(), 3 * SETTINGS_SIZE) };
+        bytes[..SETTINGS_SIZE].copy_from_slice(&settings(1, &[(0, 2.0, 1.0)]));
+        let mut bad = settings(2, &[(1, 3.0, 1.0)]);
+        bad[USE_REAL_LIGHTS_OFF] = 7;
+        bytes[SETTINGS_SIZE..2 * SETTINGS_SIZE].copy_from_slice(&bad);
+        bytes[2 * SETTINGS_SIZE..].copy_from_slice(&settings(3, &[(2, 4.0, 1.0)]));
+        let start = array.as_ptr() as usize;
+        let (valid, failure) = evaluate_run(start, 3);
+        assert_eq!(valid.len(), 2);
+        assert_eq!((valid[0][0], valid[1][0]), (1, 3));
+        let failure = failure.expect("one element fails");
+        assert!(failure.starts_with(&format!("{:#x}", start + SETTINGS_SIZE)));
+        assert!(failure.ends_with("useRealLights not a bool"));
+        // An address that is not 8-aligned is not read at all.
+        let (valid, failure) = evaluate_run(start + 4, 1);
+        assert!(valid.is_empty());
+        assert!(failure.expect("not read").ends_with("not mapped"));
     }
 }
