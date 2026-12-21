@@ -77,6 +77,10 @@ const RUNTIME_ONLY: &[&str] = &[
     // is read at record time and reaches no pipeline's description, so an
     // A/B of it keeps the manifest.
     "LARP_VIEW_AGE",
+    // The first-person view's trace and its vehicles row (`larp_hle::firstperson`):
+    // the camera selector's view mode and a log, no pipeline.
+    "LARP_FIRST_PERSON_TRACE",
+    "LARP_FIRST_PERSON_VEHICLES",
     // These waits affect command recording only, never the pipeline description.
     "LARP_RTAS_COPY_BARRIER",
     // Profile storage is independent of pipeline descriptions. The actual

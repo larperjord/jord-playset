@@ -258,7 +258,7 @@ options! {
     CAMERA("Camera") {
         "first_person" => row("First-person view",
             "Shows your character's view on foot, and in vehicles unless you choose otherwise below. \
-             F7 switches views while you play. Requires game version 1.0.2.1."),
+             Cutscenes keep the game's own view. F7 switches views while you play. Requires game version 1.0.2.1."),
         "first_person_vehicles" => row("First-person view in vehicles",
             "Third person switches to the game's own camera while you sit in any vehicle and back to first \
              person on foot. Needs mouse and keyboard support.")

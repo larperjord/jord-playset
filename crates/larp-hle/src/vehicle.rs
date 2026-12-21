@@ -119,7 +119,7 @@ impl AutoCenterMode {
 }
 
 /// Where the local player sits.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Seat {
     #[default]
     None,
@@ -510,6 +510,91 @@ pub fn is_cinematic_camera_active() -> bool {
         tracing::debug!(active, src, "vehicle controls: cinematic camera changed");
     }
     active
+}
+
+/// Whether a camera director other than the title's gameplay one is shown,
+/// as [`is_cinematic_camera_active`] decides (a cinematic director
+/// rendering, or another director dominant: cutscenes, scripted cameras,
+/// the driving cinematic camera), but `None` out of play or unhooked, and
+/// without its log, for the title's camera thread (`crate::firstperson`).
+pub(crate) fn other_camera_in_play() -> Option<bool> {
+    let base = BASE.load(Ordering::Acquire);
+    // SAFETY: `BASE` is set only for build 1.0.2.1; the directors are
+    // pointer-checked before any read through them.
+    (base != 0 && in_play(base)).then(|| unsafe { cinematic_camera_active_in(base).0 })
+}
+
+/// The directors and cameras the title's last camera selection listed, and
+/// its camera's class (`apps/larp` `first_person_fov`: committed by the
+/// selection at `0x140c6c9a7..0x140c6caf5`).
+const CAM_DIRECTOR_COUNT: usize = 0x098c_14f4;
+const CAM_CAMERA_CLASS: usize = 0x098c_1590;
+const CAM_CAMERA_COUNT: usize = 0x098c_15b4;
+
+/// The title's camera directors as the first-person trace shows them
+/// (`crate::firstperson`, `LARP_FIRST_PERSON_TRACE`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub(crate) struct Directors {
+    /// The dominant one: `none`, `gameplay`, `cinematic`, `cinematic_alt`
+    /// or `other`.
+    pub dominant: &'static str,
+    /// Another dominant director's vtable as an offset in the image (its
+    /// class), 0 if it lies outside.
+    pub other_vtable: u64,
+    /// `m_RenderState` (0 rendering, 1 in, 2 out, 3 not; 255 no director)
+    /// and the paused flag of the gameplay, cinematic and cinematic alt
+    /// directors.
+    pub render: [u8; 3],
+    pub paused: [bool; 3],
+    pub directors: u32,
+    pub cameras: u32,
+    pub class: u32,
+}
+
+/// The directors now, `None` unhooked. Every read through a director is
+/// pointer-checked; the rest are `.data` globals of build 1.0.2.1.
+pub(crate) fn directors() -> Option<Directors> {
+    let base = BASE.load(Ordering::Acquire);
+    if base == 0 {
+        return None;
+    }
+    // SAFETY: `BASE` is set only for build 1.0.2.1: the globals lie in its
+    // `.data`; a director is read only once `ptr_ok`.
+    unsafe {
+        let global = |at: usize| ((base + at) as *const u64).read_unaligned();
+        let (dominant, gameplay) = (global(CAM_DOMINANT_DIRECTOR), global(CAM_GAMEPLAY_DIRECTOR));
+        let (cin_a, cin_b) = (global(CAM_CINEMATIC_DIRECTOR), global(CAM_CINEMATIC_ALT_DIRECTOR));
+        let state = |dir: u64| {
+            if !ptr_ok(dir) {
+                return (u8::MAX, false);
+            }
+            let render = ((dir + CAM_DIR_RENDER_STATE_OFF) as *const u32).read_unaligned();
+            let paused = ((dir + CAM_DIR_PAUSED_OFF) as *const u8).read();
+            (render.min(254) as u8, paused != 0)
+        };
+        let (g, a, b) = (state(gameplay), state(cin_a), state(cin_b));
+        let (name, other_vtable) = match dominant {
+            d if !ptr_ok(d) => ("none", 0),
+            d if d == gameplay => ("gameplay", 0),
+            d if d == cin_a => ("cinematic", 0),
+            d if d == cin_b => ("cinematic_alt", 0),
+            d => {
+                let vtable = (d as *const u64).read_unaligned();
+                let image = vtable.wrapping_sub(base as u64);
+                ("other", if image < 0x1000_0000 { image } else { 0 })
+            }
+        };
+        let count = |at: usize| ((base + at) as *const u32).read_unaligned();
+        Some(Directors {
+            dominant: name,
+            other_vtable,
+            render: [g.0, a.0, b.0],
+            paused: [g.1, a.1, b.1],
+            directors: count(CAM_DIRECTOR_COUNT),
+            cameras: count(CAM_CAMERA_COUNT),
+            class: count(CAM_CAMERA_CLASS),
+        })
+    }
 }
 
 /// True only when one of the dedicated `camCinematicDirector` instances (`0x098c_1470`

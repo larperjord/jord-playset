@@ -440,6 +440,12 @@ pub(crate) fn take_stick_delta() -> [i32; 2] {
     [dx, dy]
 }
 
+/// Whether the title's `LookInputBlock` has camera look locked now (the
+/// first-person trace, `crate::firstperson`).
+pub(crate) fn look_locked_by_block() -> bool {
+    LOOK_LOCKED_BY_BLOCK.load(Ordering::Relaxed)
+}
+
 /// True when the gameplay look camera (`look_pull`) has gone idle or had its
 /// look inputs locked on `LookInputBlock` while the mouse is captured in-world,
 /// indicating a locked-camera minigame (hotwiring, car hijack, lockpicking, fishing).

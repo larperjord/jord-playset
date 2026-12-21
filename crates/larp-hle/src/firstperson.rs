@@ -19,6 +19,15 @@
 //! a stumble) does not cut the picture back and forth. Where no seat can be
 //! read (the vehicle module is not installed) first person stays on
 //! everywhere, as without the option.
+//!
+//! Cutscenes and other scenes the title films with a camera director of
+//! its own keep the title's view: while a director other than the gameplay
+//! one is shown (`crate::vehicle::other_camera_in_play`: another dominant
+//! director, or a cinematic one rendering, which includes the driving
+//! cinematic camera) the mode is given back as when the option is off, at
+//! once, and taken again once gameplay has been shown for [`SETTLE_MS`].
+//! A scene the title films with its gameplay director (some scripted moments
+//! keep it) is not told apart and stays in first person.
 
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
@@ -28,8 +37,8 @@ use crate::vehicle::{self, Seat};
 
 const FIRST_PERSON: u32 = 2;
 
-/// How long a seat (or being on foot) has to stand before the view
-/// follows it, in milliseconds.
+/// How long a seat (or being on foot), or the gameplay camera after a scene,
+/// has to stand before the view follows it, in milliseconds.
 pub const SETTLE_MS: u64 = 300;
 
 static ON: AtomicBool = AtomicBool::new(false);
@@ -41,6 +50,9 @@ static SAVED: AtomicU32 = AtomicU32::new(0);
 /// The seat as the selector last decided from ([`Seats::pack`]); written
 /// only on the camera thread.
 static SEATS: AtomicU64 = AtomicU64::new(0);
+/// The scene as the selector last decided from ([`Scenes::pack`]); written
+/// only on the camera thread.
+static SCENES: AtomicU64 = AtomicU64::new(0);
 /// What the selector last decided: first person is held now.
 static WANTED: AtomicBool = AtomicBool::new(false);
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -83,7 +95,7 @@ pub fn vehicles() -> Vehicles {
 }
 
 /// What the selector learns of the player's seat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Seen {
     /// No seat can be read (the vehicle module is not installed), or none
     /// was asked for.
@@ -136,16 +148,73 @@ impl Seats {
     }
 }
 
-/// Whether first person is held now, and the seat state to keep: the
-/// option `on`, the vehicles row, what was learned of the seat and when.
-pub fn decide(on: bool, vehicles: Vehicles, seen: Seen, seats: Seats, now: u64) -> (Seats, bool) {
-    let seats = seats.saw(seen, now);
-    let held = on
-        && match (vehicles, seen) {
-            (Vehicles::FirstPerson, _) | (_, Seen::Unknown) => true,
-            (Vehicles::ThirdPerson, _) => !seats.seated,
+/// What the selector learns of the title's camera directors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Scene {
+    /// The directors cannot be read (the vehicle module is not installed),
+    /// or the option is off.
+    Unknown,
+    /// Out of play (menus, the map, pause, loading): the last read stands.
+    Away,
+    /// The gameplay director alone is shown.
+    Gameplay,
+    /// Another director is shown: a cutscene, a scripted camera, the
+    /// cinematic camera.
+    Other,
+}
+
+/// Whether a scene keeps the title's view, with the last read and since
+/// when.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Scenes {
+    /// Another director is shown, or was less than [`SETTLE_MS`] ago.
+    shown: bool,
+    /// The last read (another director), and when it last changed (ms).
+    read: bool,
+    since: u64,
+}
+
+impl Scenes {
+    const fn pack(self) -> u64 {
+        (self.since << 2) | ((self.read as u64) << 1) | self.shown as u64
+    }
+
+    const fn unpack(v: u64) -> Self {
+        Self { shown: v & 1 != 0, read: v & 2 != 0, since: v >> 2 }
+    }
+
+    /// After `scene` at `now` (ms). A scene counts at once, so no frame of
+    /// it is forced into first person; gameplay only once it has stood.
+    fn saw(self, scene: Scene, now: u64) -> Self {
+        let read = match scene {
+            Scene::Unknown => return Self::default(),
+            Scene::Away => return self,
+            Scene::Gameplay => false,
+            Scene::Other => true,
         };
-    (seats, held)
+        let since = if read != self.read { now } else { self.since };
+        let shown = read || (self.shown && now.saturating_sub(since) < SETTLE_MS);
+        Self { shown, read, since }
+    }
+}
+
+/// What the selector keeps between its runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct State {
+    pub seats: Seats,
+    pub scenes: Scenes,
+}
+
+/// Whether first person is held now, and the state to keep: the option
+/// `on`, the vehicles row, what was learned of the seat and of the camera
+/// directors, and when.
+pub fn decide(on: bool, vehicles: Vehicles, seen: Seen, scene: Scene, state: State, now: u64) -> (State, bool) {
+    let state = State { seats: state.seats.saw(seen, now), scenes: state.scenes.saw(scene, now) };
+    let seat_allows = match (vehicles, seen) {
+        (Vehicles::FirstPerson, _) | (_, Seen::Unknown) => true,
+        (Vehicles::ThirdPerson, _) => !state.seats.seated,
+    };
+    (state, on && seat_allows && !state.scenes.shown)
 }
 
 /// The seat, read only when the vehicles row asks for it.
@@ -160,21 +229,149 @@ fn look(on: bool, vehicles: Vehicles) -> Seen {
     }
 }
 
+/// The camera directors, read only while the option is on.
+fn look_scene(on: bool) -> Scene {
+    if !on || !vehicle::seat_known() {
+        return Scene::Unknown;
+    }
+    match vehicle::other_camera_in_play() {
+        None => Scene::Away,
+        Some(false) => Scene::Gameplay,
+        Some(true) => Scene::Other,
+    }
+}
+
 fn now_ms() -> u64 {
     START.elapsed().as_millis() as u64
 }
 
+/// What one run of the selector decided from, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Run {
+    on: bool,
+    held: bool,
+    seen: Seen,
+    scene: Scene,
+    /// Why not held: `off`, `scene` or `seat`; `held` when it is.
+    why: &'static str,
+}
+
 /// Whether first person is to be held at this run of the selector.
-fn holding() -> bool {
+fn holding() -> Run {
     let (on, vehicles) = (on(), vehicles());
-    let seen = look(on, vehicles);
-    let (seats, held) = decide(on, vehicles, seen, Seats::unpack(SEATS.load(Ordering::Relaxed)), now_ms());
-    SEATS.store(seats.pack(), Ordering::Relaxed);
+    let (seen, scene) = (look(on, vehicles), look_scene(on));
+    let state = State {
+        seats: Seats::unpack(SEATS.load(Ordering::Relaxed)),
+        scenes: Scenes::unpack(SCENES.load(Ordering::Relaxed)),
+    };
+    let (state, held) = decide(on, vehicles, seen, scene, state, now_ms());
+    SEATS.store(state.seats.pack(), Ordering::Relaxed);
+    SCENES.store(state.scenes.pack(), Ordering::Relaxed);
     // Frame Warp's motion profile follows the view actually shown.
     if WANTED.swap(held, Ordering::Relaxed) != held {
         larp_gpu::framewarp::set_first_person(held);
     }
-    held
+    let why = match () {
+        _ if held => "held",
+        _ if !on => "off",
+        _ if state.scenes.shown => "scene",
+        _ => "seat",
+    };
+    Run { on, held, seen, scene, why }
+}
+
+/// `LARP_FIRST_PERSON_TRACE=1`: a `first person:` line at info level each
+/// time what the selector sees changes while the option is on (and once
+/// as it goes off), to tell what the title's scenes look like from here:
+/// the camera directors, the view mode the title left at the selector's
+/// entry, what was decided and why, the seat and the input contexts. At
+/// most [`TRACE_PER_SECOND`] lines a second (a change held back is logged
+/// at the next run allowed) and [`TRACE_LINES`] in all. Off by default;
+/// when on, its log lines are formatted on the camera thread.
+mod trace {
+    use super::*;
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    pub const TRACE_PER_SECOND: u32 = 4;
+    pub const TRACE_LINES: u32 = 4000;
+
+    /// 0 not read yet, 1 off, 2 on.
+    static SWITCH: AtomicU8 = AtomicU8::new(0);
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    static WAS_ON: AtomicBool = AtomicBool::new(false);
+    static SECOND: AtomicU64 = AtomicU64::new(0);
+    static IN_SECOND: AtomicU32 = AtomicU32::new(0);
+    static LINES: AtomicU32 = AtomicU32::new(0);
+
+    fn wanted() -> bool {
+        match SWITCH.load(Ordering::Relaxed) {
+            1 => false,
+            2 => true,
+            _ => {
+                let on = std::env::var_os("LARP_FIRST_PERSON_TRACE").is_some_and(|v| v == "1");
+                SWITCH.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+                if on {
+                    tracing::info!("first person: trace on (LARP_FIRST_PERSON_TRACE=1)");
+                }
+                on
+            }
+        }
+    }
+
+    /// After a run of the selector: `mode` as the title left it at entry,
+    /// `rewritten` the title changed it while we held it.
+    pub fn note(run: Run, mode: u32, rewritten: bool) {
+        if !wanted() || !(run.on || WAS_ON.swap(false, Ordering::Relaxed)) {
+            return;
+        }
+        WAS_ON.store(run.on, Ordering::Relaxed);
+        let seat = vehicle::seat_in_play();
+        let directors = vehicle::directors();
+        let in_world = vehicle::in_world();
+        let look_locked = crate::mouselook::look_locked_by_block();
+        let look_idle = crate::mouselook::camera_locked_for_minigame();
+        let stick = crate::native_actions::right_stick_context(|| seat.unwrap_or_default());
+        let trigger = crate::native_actions::trigger_context();
+        let mut h = DefaultHasher::new();
+        (run, mode, rewritten, seat, directors, in_world, look_locked, look_idle).hash(&mut h);
+        (stick as u8, trigger as u8).hash(&mut h);
+        let key = h.finish();
+        if LAST.load(Ordering::Relaxed) == key {
+            return;
+        }
+        let second = now_ms() / 1000;
+        if SECOND.swap(second, Ordering::Relaxed) != second {
+            IN_SECOND.store(0, Ordering::Relaxed);
+        }
+        if IN_SECOND.fetch_add(1, Ordering::Relaxed) >= TRACE_PER_SECOND {
+            return;
+        }
+        let lines = LINES.fetch_add(1, Ordering::Relaxed);
+        if lines >= TRACE_LINES {
+            if lines == TRACE_LINES {
+                tracing::info!("first person: trace stops here ({TRACE_LINES} lines)");
+            }
+            return;
+        }
+        LAST.store(key, Ordering::Relaxed);
+        let d = directors.unwrap_or_default();
+        tracing::info!(
+            "first person: {} why={} mode_at_entry={mode} title_rewrote={rewritten} seat={seat:?} scene={:?} \
+             in_world={in_world} dominant={} other_vtable={:#x} render=[{},{},{}] paused=[{},{},{}] \
+             directors={} cameras={} class={:08x} look_locked={look_locked} look_idle={look_idle} \
+             stick={stick:?} trigger={trigger:?}",
+            if run.held { "held" } else { "released" },
+            run.why,
+            run.scene,
+            if directors.is_some() { d.dominant } else { "unhooked" },
+            d.other_vtable,
+            d.render[0], d.render[1], d.render[2],
+            u8::from(d.paused[0]), u8::from(d.paused[1]), u8::from(d.paused[2]),
+            d.directors,
+            d.cameras,
+            d.class,
+        );
+    }
 }
 
 /// At the entry of the title's camera selector: the view mode at `mode`
@@ -187,11 +384,15 @@ fn holding() -> bool {
 pub unsafe fn selecting(mode: *mut u32) {
     // SAFETY: the caller's view mode.
     let now = unsafe { mode.read_unaligned() };
-    if holding() {
+    let rewritten = HELD.load(Ordering::Relaxed) && now != FIRST_PERSON;
+    let run = holding();
+    trace::note(run, now, rewritten);
+    if run.held {
         if now != FIRST_PERSON {
-            if !HELD.swap(true, Ordering::Relaxed) {
-                SAVED.store(now, Ordering::Relaxed);
-            }
+            // Held or not, a mode other than 2 here is the title's latest
+            // own (it wrote it since our last write), the one to give back.
+            HELD.store(true, Ordering::Relaxed);
+            SAVED.store(now, Ordering::Relaxed);
             // SAFETY: as above.
             unsafe { mode.write_unaligned(FIRST_PERSON) };
         }
@@ -223,18 +424,24 @@ mod tests {
         assert_eq!(select(), 1);
     }
 
-    /// Runs [`decide`] over `(seen, ms)` steps with the option on and
-    /// third person in vehicles, giving what was held after each.
-    fn run(steps: &[(Seen, u64)]) -> Vec<bool> {
-        let mut seats = Seats::default();
+    /// Runs [`decide`] over `(seen, scene, ms)` steps with the option on
+    /// and `vehicles`, giving what was held after each.
+    fn run_scenes(vehicles: Vehicles, steps: &[(Seen, Scene, u64)]) -> Vec<bool> {
+        let mut state = State::default();
         steps
             .iter()
-            .map(|&(seen, now)| {
-                let (next, held) = decide(true, Vehicles::ThirdPerson, seen, seats, now);
-                seats = next;
+            .map(|&(seen, scene, now)| {
+                let (next, held) = decide(true, vehicles, seen, scene, state, now);
+                state = next;
                 held
             })
             .collect()
+    }
+
+    /// [`run_scenes`] in gameplay with third person in vehicles.
+    fn run(steps: &[(Seen, u64)]) -> Vec<bool> {
+        let steps: Vec<_> = steps.iter().map(|&(seen, now)| (seen, Scene::Gameplay, now)).collect();
+        run_scenes(Vehicles::ThirdPerson, &steps)
     }
 
     #[test]
@@ -297,20 +504,23 @@ mod tests {
 
     #[test]
     fn first_person_vehicles_option_off_releases_at_once() {
-        let (seats, _) = decide(true, Vehicles::ThirdPerson, Seen::OnFoot, Seats::default(), 1000);
+        let (state, _) = decide(true, Vehicles::ThirdPerson, Seen::OnFoot, Scene::Gameplay, State::default(), 1000);
         for vehicles in [Vehicles::FirstPerson, Vehicles::ThirdPerson] {
             for seen in [Seen::Unknown, Seen::Away, Seen::OnFoot, Seen::InVehicle] {
-                assert!(!decide(false, vehicles, seen, seats, 1001).1, "{vehicles:?} {seen:?}");
+                for scene in [Scene::Unknown, Scene::Away, Scene::Gameplay, Scene::Other] {
+                    let held = decide(false, vehicles, seen, scene, state, 1001).1;
+                    assert!(!held, "{vehicles:?} {seen:?} {scene:?}");
+                }
             }
         }
     }
 
     #[test]
     fn first_person_vehicles_first_person_mode_holds_everywhere() {
-        let mut seats = Seats::default();
+        let mut state = State::default();
         for (i, seen) in [Seen::OnFoot, Seen::InVehicle, Seen::Away, Seen::Unknown].into_iter().enumerate() {
-            let (next, held) = decide(true, Vehicles::FirstPerson, seen, seats, 1000 * i as u64);
-            seats = next;
+            let (next, held) = decide(true, Vehicles::FirstPerson, seen, Scene::Gameplay, state, 1000 * i as u64);
+            state = next;
             assert!(held, "{seen:?}");
         }
     }
@@ -328,5 +538,87 @@ mod tests {
         let s = Seats { primed: true, seated: false, read: true, since: 123_456_789 };
         assert_eq!(Seats::unpack(s.pack()), s);
         assert_eq!(Seats::unpack(0), Seats::default());
+        let s = Scenes { shown: true, read: false, since: 987_654_321 };
+        assert_eq!(Scenes::unpack(s.pack()), s);
+        assert_eq!(Scenes::unpack(0), Scenes::default());
+    }
+
+    #[test]
+    fn first_person_scene_on_foot_releases_at_once() {
+        use {Scene::*, Seen::*};
+        for vehicles in [Vehicles::FirstPerson, Vehicles::ThirdPerson] {
+            let held = run_scenes(vehicles, &[(OnFoot, Gameplay, 1000), (OnFoot, Other, 1001), (OnFoot, Other, 9000)]);
+            assert_eq!(held, [true, false, false], "{vehicles:?}");
+        }
+    }
+
+    #[test]
+    fn first_person_scene_end_holds_again_after_the_settle() {
+        use {Scene::*, Seen::*};
+        let held = run_scenes(Vehicles::FirstPerson, &[
+            (OnFoot, Other, 1000),
+            (OnFoot, Gameplay, 5000),
+            (OnFoot, Gameplay, 5000 + SETTLE_MS - 1),
+            (OnFoot, Gameplay, 5000 + SETTLE_MS),
+        ]);
+        assert_eq!(held, [false, false, false, true]);
+        // Gameplay for a moment inside a scene (a cut between its cameras)
+        // keeps it released.
+        let held = run_scenes(Vehicles::FirstPerson, &[
+            (OnFoot, Other, 1000),
+            (OnFoot, Gameplay, 1100),
+            (OnFoot, Other, 1200),
+            (OnFoot, Gameplay, 2000),
+            (OnFoot, Gameplay, 2000 + SETTLE_MS),
+        ]);
+        assert_eq!(held, [false, false, false, false, true]);
+    }
+
+    #[test]
+    fn first_person_scene_in_a_vehicle_keeps_the_titles_view() {
+        use {Scene::*, Seen::*};
+        // First person in vehicles: the driving cinematic camera or a scene
+        // in a car releases, and gameplay in the car holds again.
+        let held = run_scenes(Vehicles::FirstPerson, &[
+            (InVehicle, Gameplay, 1000),
+            (InVehicle, Other, 2000),
+            (InVehicle, Gameplay, 3000),
+            (InVehicle, Gameplay, 3000 + SETTLE_MS),
+        ]);
+        assert_eq!(held, [true, false, false, true]);
+        // Third person in vehicles: released throughout, and the scene's end
+        // on foot waits both settles.
+        let held = run_scenes(Vehicles::ThirdPerson, &[
+            (InVehicle, Gameplay, 1000),
+            (InVehicle, Other, 2000),
+            (OnFoot, Other, 3000),
+            (OnFoot, Gameplay, 4000),
+            (OnFoot, Gameplay, 4000 + SETTLE_MS),
+        ]);
+        assert_eq!(held, [false, false, false, false, true]);
+    }
+
+    #[test]
+    fn first_person_scene_out_of_play_keeps_the_last_read() {
+        use {Scene::*, Seen::*};
+        // Paused during a scene, and paused in gameplay: no change either way.
+        let held = run_scenes(Vehicles::FirstPerson, &[
+            (OnFoot, Other, 1000),
+            (Away, Away, 2000),
+            (OnFoot, Other, 9000),
+            (OnFoot, Gameplay, 9500),
+            (OnFoot, Gameplay, 9500 + SETTLE_MS),
+            (Away, Away, 20_000),
+        ]);
+        assert_eq!(held, [false, false, false, false, true, true]);
+    }
+
+    #[test]
+    fn first_person_scene_unknown_is_held() {
+        use {Scene::*, Seen::*};
+        // No director can be read: first person as before.
+        assert_eq!(run_scenes(Vehicles::FirstPerson, &[(OnFoot, Unknown, 0), (InVehicle, Unknown, 5000)]), [true, true]);
+        // And a scene read before is forgotten.
+        assert_eq!(run_scenes(Vehicles::FirstPerson, &[(OnFoot, Other, 0), (OnFoot, Unknown, 10)]), [false, true]);
     }
 }

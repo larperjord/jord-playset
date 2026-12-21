@@ -784,7 +784,7 @@ pub const SETTINGS: &[Setting] = &[
         key: "first_person",
         page: Page::Picture,
         label: "First-person view",
-        about: "The character's view on foot, and in vehicles unless first_person_vehicles is third person. F7 also toggles it. Game build 1.0.2.1 only.",
+        about: "The character's view on foot and in vehicles (first_person_vehicles); cutscenes keep the game's own view. F7 toggles it. Build 1.0.2.1 only.",
         target: Target::FirstPerson,
         choices: SWITCH,
         when: When::Now,
