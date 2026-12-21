@@ -51,7 +51,7 @@ an **AMD Radeon RX 9070 XT (16 GB) at 2560x1440**. On other hardware, change the
 | First person on foot, third person in vehicles | VODKA's first-person view (F7) can hand over to the game's own third-person camera in any vehicle seat and come back on foot (F10, Camera, "First-person view in vehicles"; needs mouse and keyboard support, which is on by default). Cutscenes keep the game's own view (new in 2.0.1, not yet checked in game). | own | F10, `LARP_FIRST_PERSON_VEHICLES` |
 | Rain fix on by default | VODKA's own rain fix (missing free-roam rain brought back), switched on in the starting settings. Missions and cutscenes keep their own rain. | kGierek, Enlil, KetcappDev (in VODKA) | F10 (Effects, "Rain fix") |
 | Siren light strength | **Experimental, no effect yet.** Scales emergency-vehicle siren lights. The game's siren settings haven't been found in memory yet, so it only logs `siren lights:` lines; it writes only after the data passes its checks. Without the variable the code does nothing at all. | own | `LARP_SIREN_LIGHTS` (playset: `2`) |
-| Night window flicker on AMD | A barrier before the distant window lights' indirect draws, against windows that flash or stick white at night. **Not yet verified in game.** | BUZZARDGTA ([VODKA PR #4360](https://github.com/skuza-oss/vodka/pull/4360), open upstream when this was written) | `LARP_WINDOW_FENCE` (on; `0` off) |
+| Night window flicker on AMD | A barrier before the distant window lights' indirect draws, against windows that flash or stick white at night. Checked at night on my RX 9070 XT (2026-12-21): the flicker is gone. | BUZZARDGTA ([VODKA PR #4360](https://github.com/skuza-oss/vodka/pull/4360), open upstream when this was written) | `LARP_WINDOW_FENCE` (on; `0` off) |
 
 ## Requirements
 
@@ -145,7 +145,6 @@ Other keys: F7 first person, F9 overlay, F10 menu, F12 free video memory.
   [VODKA issue #4053](https://github.com/skuza-oss/vodka/issues/4053)). The card budget and copy slab rows
   above delay it; F12 helped once when the card had just gone past its budget.
 - One AMD driver hang was seen in testing.
-- The night window flicker fix is active but not yet checked at night.
 - The siren light switch is experimental and does nothing yet.
 - First person: locked dialogue scenes that aren't real cutscenes still show first person. Being worked on.
 
