@@ -313,6 +313,7 @@ fn pass(base: usize, in_world_ms: u64) {
 }
 
 /// A validated container: the array's address and each element's bytes.
+#[derive(Debug)]
 struct Container {
     array: usize,
     settings: Vec<Vec<u8>>,
