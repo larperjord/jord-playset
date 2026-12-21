@@ -19,52 +19,64 @@
 //! `intensity` (f32) at `+0x3c`, `lightGroup` and `scaleFactor` (u8) at
 //! `+0x40`/`+0x41`, the bools `scale`/`rotate`/`flash`/`light`/`spotLight`/
 //! `castShadows` at `+0x42..=+0x47` (`light` set: the entry casts a real
-//! light).
+//! light). The constructor (`0x14375f270`) sets `id` 0xff, `sequencerBpm`
+//! 200, the head/tail multiples 1 and the light count 20.
 //!
 //! Where the loaded records live is not known from the executable: the
 //! carcols container class (vtable `0x146503170`) and its only (static)
-//! instance are unused and always empty, and with the `sirenSettings`
-//! constructor (`0x14375f270`) and both parser factories hooked from start,
-//! a run that reached the world saw no `sirenSettings` constructed. So the
-//! loader places these records without their constructor (most likely the
-//! binary metadata loader, in bulk), presumably as an array of records
-//! 0x5e8 apart. This module finds that array by its shape:
+//! instance are unused and always empty, and no `sirenSettings` is ever
+//! constructed. So this module looks for them by their shape:
 //!
-//! 1. 20 s in the world (again at 60 s and 180 s until found), one scan on
-//!    a background thread of low priority walks the committed, read-write
-//!    private and mapped memory (not the title's image, no image, guard,
-//!    uncached or write-combined pages, not its own scratch memory), and of
-//!    that only the pages in the working set (`QueryWorkingSetEx`), so that
-//!    the scan pages nothing in and commits nothing on a machine short of
-//!    RAM. Bytes are copied 1 MiB at a time through the kernel
-//!    (`ReadProcessMemory` of our own process), which fails instead of
-//!    faulting on memory freed meanwhile. Bounded: 8 GiB read, 45 s, a
-//!    region read slower than 50 MB/s is left. The cost is logged.
-//! 2. Candidates first (a light count of 1..=20 at `+0x5dc` from an
-//!    8-aligned address, a plausible name pointer, a bool `useRealLights`,
-//!    a sane `timeMultiplier`), then every field the parser declares is
-//!    checked (floats finite, in range and not denormal, bools 0/1, small
-//!    counts small, at least one light coloured), then records are grouped
-//!    into runs 0x5e8 apart; a run of two or more is extended record by
-//!    record both ways (those reads may page in a few pages). Each run is
-//!    logged: address, records, lit records and lights, intensity
-//!    min/max/mean, distinct ids.
-//! 3. When the runs with a lit light all hold the same records (one array,
-//!    or copies of it), lit lights of each are scaled: `intensity` by the
-//!    factor, the corona intensity by its square root. A side table keyed by
-//!    (array address, record, light, field) holds what was there and what
-//!    was written, so a rescan never compounds and the originals are kept;
-//!    each record is read again just before its writes and left alone if a
-//!    byte differs from what was validated. Several different arrays: none
-//!    is scaled and all are logged (`LARP_SIREN_LIGHTS_ALL_ARRAYS=1` scales
-//!    every one of them instead).
+//! 1. 20 s in the world (again at 60 s and 180 s until something is done),
+//!    one scan on a background thread of low priority. It lists the
+//!    committed, read-write private and mapped regions (no image, guard,
+//!    uncached or write-combined pages, not the title's image, not its own
+//!    scratch memory) and reads them by class, the title's first: the
+//!    runtime places every `XMemVirtualAlloc` reservation of the title at or
+//!    above 4 GiB and below 2^40 (`xmem`, `address_range`), while the host's
+//!    own memory (its heap, the GPU side's copies and caches, which also
+//!    serves `XMemAllocDefault`) lies above 2^40. Order: title private
+//!    (its heaps), title views (its physical pages), the low 4 GiB, host
+//!    private, host views. Only pages in the working set are read
+//!    (`QueryWorkingSetEx`, so nothing is paged in), 1 MiB at a time through
+//!    the kernel (`ReadProcessMemory` of our own process, which fails
+//!    instead of faulting on memory freed meanwhile). Bounded: 8 GiB, 45 s,
+//!    a region read slower than 50 MB/s is left. The cost is logged by
+//!    class.
+//! 2. A cheap test (id 1..=254, light count 1..=20, `sequencerBpm`
+//!    10..=3000, head/tail multiples 1..=16, `useRealLights` a bool, a
+//!    plausible name pointer, a positive `timeMultiplier`: zeroed and
+//!    constant-filled memory fails at the first byte or the count), then
+//!    every field: floats finite, in range and not denormal, positive
+//!    `timeMultiplier` and falloff, bools 0/1, small counts small, most
+//!    lights in use coloured with full alpha, a non-zero sequencer pattern,
+//!    not all lights in use identical, unused lights' bools 0/1.
+//! 3. Diagnosis: the strongest 64 records are logged (address, class, id,
+//!    lights, lit lights, intensity range, strength) and the distances
+//!    between consecutive records are counted (the top 8 logged). Records
+//!    0x5e8 apart form runs; a dominant other distance (records inside a
+//!    bigger element) forms runs at that stride too. Runs are extended both
+//!    ways, read again, overlapping readings resolved toward the one that
+//!    validates the most lights (a real record read on a shifted grid can
+//!    pass with a light count of 1), and joined into arrays across up to 4
+//!    failed records.
+//! 4. Scaling: when the arrays with a lit light all hold the same records
+//!    (one array, or copies), their lit lights are scaled: `intensity` by
+//!    the factor, the corona intensity by its square root. Several different
+//!    arrays: none is scaled, all are logged (`LARP_SIREN_LIGHTS_ALL_ARRAYS=1`
+//!    scales them all). No array at all but 8 or more strong single records
+//!    (a lit light) with distinct ids, at most 1024: records allocated one by
+//!    one, each scaled where it is. A side table keyed by (address, record,
+//!    light, field) keeps what was there and what was written, so a rescan
+//!    never compounds; each record is read again just before its writes and
+//!    left alone if a byte differs from what was validated. A scan that finds
+//!    strong singles and does nothing says why in one line.
 //!
 //! Vehicles: a carvariations entry holds only a u8 siren settings id
-//! (`+0x6a`), and no per-vehicle copy of a `sirenSettings` (a 0x5e8 copy
-//! from such an array) was found in the code, so vehicles most likely read
-//! the shared records live and the scaling reaches vehicles already
-//! spawned. Not proven: if the title copied a record per vehicle at spawn,
-//! only vehicles created after the scaling would change (the log says so).
+//! (`+0x6a`), and no per-vehicle copy of a `sirenSettings` was found in the
+//! code, so vehicles most likely read the shared records live. Not proven:
+//! if the title copied a record per vehicle at spawn, only vehicles created
+//! after the scaling would change (the log says so).
 //!
 //! Without `LARP_SIREN_LIGHTS` (unset or empty) the module is inert: nothing
 //! is scanned, nothing is logged, and `poll` returns after one atomic load.
@@ -86,12 +98,14 @@ const SETTINGS_CTOR_BYTES: [u8; 12] = [0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x31,
 
 // One `sirenSettings`.
 const SETTINGS_SIZE: usize = 0x5e8;
+const ID: usize = 0x00;
 const TIME_MULTIPLIER: usize = 0x04;
 const FALLOFF_MAX: usize = 0x08;
 const FALLOFF_EXPONENT: usize = 0x0c;
 const INNER_CONE: usize = 0x10;
 const OUTER_CONE: usize = 0x14;
 const LIGHT_OFFSET: usize = 0x18;
+const TEXTURE_NAME: usize = 0x1c;
 const SEQUENCER_BPM: usize = 0x20;
 const MULTIPLES: std::ops::Range<usize> = 0x34..0x38;
 const USE_REAL_LIGHTS_OFF: usize = 0x38;
@@ -108,6 +122,7 @@ const FLASHINESS: usize = 0x14;
 /// `rotation`/`flashiness`: delta, start, speed (f32), sequencer (u32),
 /// multiples (u8), direction, syncToBpm (bools).
 const MOTION_SIZE: usize = 0x14;
+const MOTION_SEQUENCER: usize = 0x0c;
 const CORONA_INTENSITY: usize = 0x28;
 const CORONA_SIZE: usize = 0x2c;
 const CORONA_PULL: usize = 0x30;
@@ -117,8 +132,14 @@ const INTENSITY: usize = 0x3c;
 const LIGHT_GROUP: usize = 0x40;
 const BOOLS: std::ops::RangeInclusive<usize> = 0x42..=0x47;
 const LIGHT_FLAG: usize = 0x45;
-/// Bounds of the u8 counts (multiples, lightGroup) real data keeps small.
-const MAX_SMALL: u8 = 64;
+
+// What real data keeps to.
+const IDS: std::ops::RangeInclusive<u8> = 1..=254;
+const COUNTS: std::ops::RangeInclusive<u32> = 1..=20;
+const BPM: std::ops::RangeInclusive<u32> = 10..=3000;
+const HEAD_MULTIPLES: std::ops::RangeInclusive<u8> = 1..=16;
+const MAX_LIGHT_MULTIPLES: u8 = 16;
+const MAX_LIGHT_GROUP: u8 = 64;
 
 /// Same pause/frontend globals `crate::vehicle` reads for "in play".
 const UI_FRONTEND_ACTIVE: usize = 0x0984_8c01;
@@ -135,8 +156,9 @@ const ALIGN: usize = 8;
 const PAGE: usize = 4096;
 /// Bytes copied and searched at once (plus one record of overlap).
 const CHUNK: usize = 1 << 20;
-/// Snapshots of the runs found (in the scratch reservation).
-const SNAPSHOT_CAP: usize = 4 << 20;
+/// Snapshots: half for runs, half for single records (in the scratch
+/// reservation).
+const SNAPSHOT_CAP: usize = 8 << 20;
 const MAX_SCAN_BYTES: u64 = 8 << 30;
 const MAX_SCAN: Duration = Duration::from_secs(45);
 /// A region read slower than this (after `SLOW_AFTER` bytes) is left:
@@ -153,9 +175,23 @@ const MIN_RUN: usize = 2;
 const MAX_EXTEND: usize = 1024;
 /// Records that failed a check between two runs of one array.
 const MAX_GAP: usize = 4;
-const RUNS_LOGGED: usize = 16;
+/// Distances counted between consecutive records, at most.
+const MAX_STRIDE: usize = 0x1_0000;
+/// A distance is a stride when it is the most common one, seen this often
+/// and for at least a quarter of all distances.
+const MIN_STRIDE_SEEN: usize = 4;
+const STRONG_LOGGED: usize = 64;
+const DISTANCES_LOGGED: usize = 8;
+const ARRAYS_LOGGED: usize = 16;
+/// Single records scaled one by one: at least this many distinct ids, at
+/// most this many records.
+const MIN_DISTINCT_IDS: usize = 8;
+const MAX_SINGLES: usize = 1024;
 const LOWEST: usize = 0x1_0000;
 const HIGHEST: usize = 1 << 47;
+const LOW_4G: usize = 1 << 32;
+/// Where `xmem` places the title's reservations: `[LOW_4G, TITLE_TOP)`.
+const TITLE_TOP: usize = 1 << 40;
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 /// The title's image, `[BASE, BASE + IMAGE_LEN)`, is not scanned.
@@ -170,7 +206,7 @@ static FIRST_IN_WORLD_MS: AtomicU64 = AtomicU64::new(0);
 /// Scans started so far.
 static ATTEMPT: AtomicUsize = AtomicUsize::new(0);
 static SCAN_BUSY: AtomicBool = AtomicBool::new(false);
-/// Found (or out of attempts): no more scans.
+/// Done (or out of attempts): no more scans.
 static DONE: AtomicBool = AtomicBool::new(false);
 static TABLE: LazyLock<Mutex<SideTable>> = LazyLock::new(|| Mutex::new(SideTable::default()));
 
@@ -235,7 +271,7 @@ pub fn install_for(blake3_hex: &str, base: usize) {
         factor = factor.unwrap_or(1.0),
         writes = factor.is_some(),
         all_arrays = all,
-        "siren lights: memory scan armed (20 s, 60 s and 180 s in the world until found, on a background thread)"
+        "siren lights: memory scan armed (20 s, 60 s and 180 s in the world until done, on a background thread)"
     );
 }
 
@@ -315,8 +351,8 @@ pub fn poll() {
         ATTEMPT.store(attempt + 1, Ordering::Relaxed);
         let number = attempt + 1;
         let spawned = std::thread::Builder::new().name("larp-siren-scan".into()).spawn(move || {
-            let found = std::panic::catch_unwind(|| scan_attempt(base, number, factor())).unwrap_or(false);
-            if found || number >= SCAN_AT_MS.len() {
+            let done = std::panic::catch_unwind(|| scan_attempt(base, number, factor())).unwrap_or(false);
+            if done || number >= SCAN_AT_MS.len() {
                 DONE.store(true, Ordering::Relaxed);
             }
             SCAN_BUSY.store(false, Ordering::Release);
@@ -362,12 +398,11 @@ fn write_f32(at: usize, v: f32) -> bool {
     ok != 0 && done == 4
 }
 
-/// Whether `at..at + len` is committed memory we may read (and, with
-/// `write`, write).
-fn mapped(at: usize, len: usize, write: bool) -> bool {
+/// Whether `at..at + len` is committed read-write memory.
+fn writable(at: usize, len: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
-        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE, PAGE_GUARD,
-        PAGE_NOACCESS, PAGE_READONLY, PAGE_READWRITE, VirtualQuery,
+        MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READWRITE, PAGE_GUARD, PAGE_NOACCESS, PAGE_READWRITE,
+        VirtualQuery,
     };
     let Some(end) = at.checked_add(len) else { return false };
     let mut cur = at;
@@ -379,12 +414,7 @@ fn mapped(at: usize, len: usize, write: bool) -> bool {
             return false;
         }
         let p = info.Protect & 0xff;
-        let ok = if write {
-            p == PAGE_READWRITE || p == PAGE_EXECUTE_READWRITE
-        } else {
-            matches!(p, PAGE_READONLY | PAGE_READWRITE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE)
-        };
-        if !ok {
+        if p != PAGE_READWRITE && p != PAGE_EXECUTE_READWRITE {
             return false;
         }
         let region_end = (info.BaseAddress as usize).saturating_add(info.RegionSize);
@@ -409,8 +439,38 @@ fn eligible(state: u32, kind: u32, protect: u32) -> bool {
         && protect & (PAGE_GUARD | PAGE_NOCACHE | PAGE_WRITECOMBINE) == 0
 }
 
+/// Whose memory a region is, in the order the scan reads them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Class {
+    /// Title reservations (`[4 GiB, 2^40)`), private: its heaps.
+    TitleHeap,
+    /// Title reservations showing physical pages (mapped views).
+    TitleViews,
+    /// The low 4 GiB: the title's 32-bit memory and some of the host's.
+    Low4G,
+    /// Above 2^40, private: the host's heap (also `XMemAllocDefault`).
+    HostHeap,
+    /// Above 2^40, mapped views.
+    HostViews,
+}
+
+const CLASSES: [Class; 5] = [Class::TitleHeap, Class::TitleViews, Class::Low4G, Class::HostHeap, Class::HostViews];
+
+/// The class of a region at `from` of `VirtualQuery` type `kind`.
+fn classify(from: usize, kind: u32) -> Class {
+    use windows_sys::Win32::System::Memory::MEM_PRIVATE;
+    let private = kind == MEM_PRIVATE;
+    match (from < LOW_4G, from < TITLE_TOP, private) {
+        (true, _, _) => Class::Low4G,
+        (false, true, true) => Class::TitleHeap,
+        (false, true, false) => Class::TitleViews,
+        (false, false, true) => Class::HostHeap,
+        (false, false, false) => Class::HostViews,
+    }
+}
+
 /// A private reservation of our own for the scan's copies (the chunk being
-/// searched, the runs' snapshots): the walk leaves it out, and releasing it
+/// searched, the snapshots): the walk leaves it out, and releasing it
 /// leaves no copy of title records anywhere a later scan would find one.
 struct Scratch {
     at: *mut u8,
@@ -457,6 +517,11 @@ fn sane(v: f32, lo: f32, hi: f32) -> bool {
     v.is_finite() && (lo..=hi).contains(&v) && (v == 0.0 || v.abs() >= 1.0e-6)
 }
 
+/// Sane and above zero.
+fn positive(v: f32, hi: f32) -> bool {
+    sane(v, 0.0, hi) && v > 0.0
+}
+
 fn name_ok(name: u64) -> bool {
     name == 0 || (name >= LOWEST as u64 && (name >> 47) == 0)
 }
@@ -466,17 +531,26 @@ fn light_count(b: &[u8]) -> usize {
     (u32_at(b, LIGHT_COUNT_OFF) as usize).min(LIGHTS)
 }
 
-/// The record's lights in use (the first `count` of the fixed array).
-fn lights(b: &[u8]) -> impl Iterator<Item = &[u8]> {
-    (0..light_count(b)).map(move |l| &b[LIGHTS_OFF + l * LIGHT_SIZE..LIGHTS_OFF + (l + 1) * LIGHT_SIZE])
+fn light(b: &[u8], l: usize) -> &[u8] {
+    &b[LIGHTS_OFF + l * LIGHT_SIZE..LIGHTS_OFF + (l + 1) * LIGHT_SIZE]
 }
 
-/// The cheap test (a few loads) before [`check_settings`].
+/// The record's lights in use (the first `count` of the fixed array).
+fn lights(b: &[u8]) -> impl Iterator<Item = &[u8]> {
+    (0..light_count(b)).map(move |l| light(b, l))
+}
+
+/// The cheap test (a few loads, the most selective first) before
+/// [`check_settings`]: zeroed memory fails at the id, constant fills at the
+/// count.
 fn cheap_candidate(r: &[u8]) -> bool {
-    (1..=LIGHTS as u32).contains(&u32_at(r, LIGHT_COUNT_OFF))
+    IDS.contains(&r[ID])
+        && COUNTS.contains(&u32_at(r, LIGHT_COUNT_OFF))
+        && BPM.contains(&u32_at(r, SEQUENCER_BPM))
+        && r[MULTIPLES].iter().all(|m| HEAD_MULTIPLES.contains(m))
         && r[USE_REAL_LIGHTS_OFF] <= 1
+        && positive(f32_at(r, TIME_MULTIPLIER), 100.0)
         && name_ok(u64_at(r, NAME_OFF))
-        && sane(f32_at(r, TIME_MULTIPLIER), 0.0, 100.0)
 }
 
 /// `rotation` or `flashiness` (0x14 bytes).
@@ -484,12 +558,12 @@ fn motion_ok(m: &[u8]) -> bool {
     sane(f32_at(m, 0x00), -1.0e3, 1.0e3)
         && sane(f32_at(m, 0x04), -1.0e3, 1.0e3)
         && sane(f32_at(m, 0x08), -1.0e4, 1.0e4)
-        && m[0x10] <= MAX_SMALL
+        && m[0x10] <= MAX_LIGHT_MULTIPLES
         && m[0x11] <= 1
         && m[0x12] <= 1
 }
 
-/// Checks one siren light (0x48 bytes).
+/// Checks one siren light in use (0x48 bytes).
 fn check_light(e: &[u8]) -> Result<(), &'static str> {
     if BOOLS.clone().any(|o| e[o] > 1) || e[CORONA_FACE_CAMERA] > 1 {
         return Err("light bools not 0/1");
@@ -509,25 +583,35 @@ fn check_light(e: &[u8]) -> Result<(), &'static str> {
     if !sane(f32_at(e, INTENSITY), 0.0, 1.0e4) {
         return Err("light intensity");
     }
-    if e[LIGHT_GROUP] > MAX_SMALL {
+    if e[LIGHT_GROUP] > MAX_LIGHT_GROUP {
         return Err("lightGroup");
     }
     Ok(())
 }
 
+/// A colour real data uses: full alpha (ARGB, alpha in the top byte) and
+/// not black.
+fn coloured(e: &[u8]) -> bool {
+    let c = u32_at(e, COLOR);
+    c >> 24 == 0xff && c & 0x00ff_ffff != 0
+}
+
 /// Checks one `sirenSettings` (0x5e8 bytes): every field the parser
-/// declares that can be wrong, in the lights in use.
+/// declares, and what real data has.
 fn check_settings(b: &[u8]) -> Result<(), &'static str> {
     if b.len() != SETTINGS_SIZE {
         return Err("size");
     }
-    if !(1..=LIGHTS as u32).contains(&u32_at(b, LIGHT_COUNT_OFF)) {
+    if !IDS.contains(&b[ID]) {
+        return Err("id");
+    }
+    if !COUNTS.contains(&u32_at(b, LIGHT_COUNT_OFF)) {
         return Err("light count not 1..=20");
     }
-    if !sane(f32_at(b, TIME_MULTIPLIER), 0.0, 100.0) {
+    if !positive(f32_at(b, TIME_MULTIPLIER), 100.0) {
         return Err("timeMultiplier");
     }
-    if !sane(f32_at(b, FALLOFF_MAX), 0.0, 1.0e4) || !sane(f32_at(b, FALLOFF_EXPONENT), 0.0, 1.0e4) {
+    if !positive(f32_at(b, FALLOFF_MAX), 1.0e4) || !sane(f32_at(b, FALLOFF_EXPONENT), 0.0, 1.0e4) {
         return Err("falloff");
     }
     if !sane(f32_at(b, INNER_CONE), 0.0, 360.0) || !sane(f32_at(b, OUTER_CONE), 0.0, 360.0) {
@@ -536,10 +620,10 @@ fn check_settings(b: &[u8]) -> Result<(), &'static str> {
     if !sane(f32_at(b, LIGHT_OFFSET), -1.0e3, 1.0e3) {
         return Err("lightOffset");
     }
-    if u32_at(b, SEQUENCER_BPM) > 10_000 {
+    if !BPM.contains(&u32_at(b, SEQUENCER_BPM)) {
         return Err("sequencerBpm");
     }
-    if b[MULTIPLES].iter().any(|&m| m > MAX_SMALL) {
+    if !b[MULTIPLES].iter().all(|m| HEAD_MULTIPLES.contains(m)) {
         return Err("head/tail multiples");
     }
     if b[USE_REAL_LIGHTS_OFF] > 1 {
@@ -548,15 +632,37 @@ fn check_settings(b: &[u8]) -> Result<(), &'static str> {
     if !name_ok(u64_at(b, NAME_OFF)) {
         return Err("name pointer implausible");
     }
-    let mut coloured = false;
+    let n = light_count(b);
     for e in lights(b) {
         check_light(e)?;
-        coloured |= u32_at(e, COLOR) != 0;
     }
-    if !coloured {
-        return Err("no light has a colour");
+    if lights(b).filter(|e| coloured(e)).count() * 2 < n {
+        return Err("colours");
+    }
+    let sequenced = lights(b).any(|e| {
+        u32_at(e, ROTATION + MOTION_SEQUENCER) != 0 || u32_at(e, FLASHINESS + MOTION_SEQUENCER) != 0
+    });
+    if !sequenced {
+        return Err("sequencers");
+    }
+    if n >= 2 && lights(b).all(|e| e == light(b, 0)) {
+        return Err("lights identical");
+    }
+    if (n..LIGHTS).any(|l| BOOLS.clone().any(|o| light(b, l)[o] > 1)) {
+        return Err("unused light bools");
     }
     Ok(())
+}
+
+/// How much a valid record looks like real data, for the log's order:
+/// lights in use, distinct lights, lit lights, a texture and a name.
+fn strength(b: &[u8]) -> u32 {
+    let mut distinct: Vec<&[u8]> = lights(b).collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    let lit = lights(b).filter(|e| e[LIGHT_FLAG] == 1).count();
+    let extras = 8 * u32::from(u32_at(b, TEXTURE_NAME) != 0) + 8 * u32::from(u64_at(b, NAME_OFF) != 0);
+    (2 * light_count(b) + distinct.len() + lit) as u32 + extras
 }
 
 /// The records that validate in `buf` (the bytes at address `base`), at
@@ -583,22 +689,19 @@ fn find_records(buf: &[u8], base: usize, limit: usize) -> (Vec<usize>, usize) {
     (found, candidates)
 }
 
-/// Groups addresses into runs of consecutive records `SETTINGS_SIZE` apart,
-/// as (first address, count), in address order (duplicates count once;
-/// records of different alignments do not break each other's runs).
-fn runs(addrs: &[usize]) -> Vec<(usize, usize)> {
+/// Groups addresses into runs of records `stride` apart, as (first address,
+/// count), in address order (duplicates count once; records of other grids
+/// do not break a run).
+fn runs(addrs: &[usize], stride: usize) -> Vec<(usize, usize)> {
     let set: HashSet<usize> = addrs.iter().copied().collect();
-    let mut starts: Vec<usize> = set
-        .iter()
-        .copied()
-        .filter(|&a| a.checked_sub(SETTINGS_SIZE).is_none_or(|p| !set.contains(&p)))
-        .collect();
+    let mut starts: Vec<usize> =
+        set.iter().copied().filter(|&a| a.checked_sub(stride).is_none_or(|p| !set.contains(&p))).collect();
     starts.sort_unstable();
     starts
         .into_iter()
         .map(|s| {
             let mut n = 1;
-            while s.checked_add(n * SETTINGS_SIZE).is_some_and(|a| set.contains(&a)) {
+            while s.checked_add(n * stride).is_some_and(|a| set.contains(&a)) {
                 n += 1;
             }
             (s, n)
@@ -606,38 +709,98 @@ fn runs(addrs: &[usize]) -> Vec<(usize, usize)> {
         .collect()
 }
 
-/// The runs of at least `MIN_RUN` valid records in `buf` (the bytes at
-/// address `base`), overlapping runs resolved by [`keep_best`], in address
-/// order: the whole search on one buffer.
+/// The most common distances between consecutive addresses (in address
+/// order, up to `MAX_STRIDE`): (distance, times), most common first, at
+/// most `top`; and how many distances were counted.
+fn distances(addrs: &[usize], top: usize) -> (Vec<(usize, usize)>, usize) {
+    let mut sorted = addrs.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut seen: HashMap<usize, usize> = HashMap::new();
+    let mut total = 0;
+    for w in sorted.windows(2) {
+        let d = w[1] - w[0];
+        if d <= MAX_STRIDE {
+            *seen.entry(d).or_insert(0) += 1;
+            total += 1;
+        }
+    }
+    let mut out: Vec<(usize, usize)> = seen.into_iter().collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    out.truncate(top);
+    (out, total)
+}
+
+/// A stride other than a record's size that the distances show: the most
+/// common distance, as large as a record at least, 8-aligned, seen
+/// `MIN_STRIDE_SEEN` times and for a quarter of all distances.
+fn other_stride(top: &[(usize, usize)], total: usize) -> Option<usize> {
+    let &(d, times) = top.first()?;
+    (d != SETTINGS_SIZE
+        && d >= SETTINGS_SIZE
+        && d.is_multiple_of(ALIGN)
+        && times >= MIN_STRIDE_SEEN
+        && times * 4 >= total)
+        .then_some(d)
+}
+
+/// Records `stride` apart, their bytes back to back (a snapshot).
+#[derive(Clone, Copy, Debug)]
+struct Run<'a> {
+    start: usize,
+    stride: usize,
+    records: &'a [u8],
+}
+
+impl Run<'_> {
+    fn count(&self) -> usize {
+        self.records.len() / SETTINGS_SIZE
+    }
+
+    fn at(&self, i: usize) -> usize {
+        self.start + i * self.stride
+    }
+
+    /// One past the last byte of the last record.
+    fn end(&self) -> usize {
+        self.at(self.count().saturating_sub(1)) + SETTINGS_SIZE
+    }
+
+    fn record(&self, i: usize) -> &[u8] {
+        &self.records[i * SETTINGS_SIZE..(i + 1) * SETTINGS_SIZE]
+    }
+
+    fn all(&self) -> std::slice::ChunksExact<'_, u8> {
+        self.records.chunks_exact(SETTINGS_SIZE)
+    }
+}
+
+/// The runs of at least `MIN_RUN` valid records 0x5e8 apart in `buf` (the
+/// bytes at address `base`), overlapping runs resolved by [`keep_best`], in
+/// address order: the whole search on one buffer.
 #[cfg(test)]
 fn scan_buffer(buf: &[u8], base: usize) -> Vec<(usize, usize)> {
     let (found, _) = find_records(buf, base, usize::MAX);
-    let long: Vec<(usize, &[u8])> = runs(&found)
+    let long: Vec<Run> = runs(&found, SETTINGS_SIZE)
         .into_iter()
         .filter(|r| r.1 >= MIN_RUN)
-        .map(|(s, n)| (s, &buf[s - base..s - base + n * SETTINGS_SIZE]))
+        .map(|(s, n)| Run { start: s, stride: SETTINGS_SIZE, records: &buf[s - base..s - base + n * SETTINGS_SIZE] })
         .collect();
-    keep_best(&long).into_iter().map(|i| (long[i].0, long[i].1.len() / SETTINGS_SIZE)).collect()
+    keep_best(&long).into_iter().map(|i| (long[i].start, long[i].count())).collect()
 }
 
-/// Of runs (start, records back to back) that share bytes, only the one
-/// whose records validate the most lights is kept: a real array read on a
-/// shifted grid can pass with a light count of 1 taken from inside a light
-/// (a `multiples` of 1), but its records validate one light where the real
-/// ones validate twenty. The indices kept, in the order given.
-fn keep_best(runs: &[(usize, &[u8])]) -> Vec<usize> {
-    let score = |r: &[u8]| r.chunks_exact(SETTINGS_SIZE).map(light_count).sum::<usize>();
+/// Of runs that share bytes, only the one whose records validate the most
+/// lights is kept: a real array read on a shifted grid can pass with a light
+/// count of 1 taken from inside a light, but its records validate one light
+/// where the real ones validate up to twenty. The indices kept, in order.
+fn keep_best(runs: &[Run]) -> Vec<usize> {
+    let score = |r: &Run| r.all().map(light_count).sum::<usize>();
     let mut order: Vec<usize> = (0..runs.len()).collect();
-    order.sort_by(|&a, &b| score(runs[b].1).cmp(&score(runs[a].1)).then(runs[a].0.cmp(&runs[b].0)));
+    order.sort_by(|&a, &b| score(&runs[b]).cmp(&score(&runs[a])).then(runs[a].start.cmp(&runs[b].start)));
     let mut kept: Vec<usize> = Vec::new();
     for i in order {
-        let (s, r) = runs[i];
-        let e = s.saturating_add(r.len());
-        let apart = kept.iter().all(|&k| {
-            let (ks, kr) = runs[k];
-            e <= ks || ks.saturating_add(kr.len()) <= s
-        });
-        if apart {
+        let r = &runs[i];
+        if kept.iter().all(|&k| r.end() <= runs[k].start || runs[k].end() <= r.start) {
             kept.push(i);
         }
     }
@@ -645,32 +808,37 @@ fn keep_best(runs: &[(usize, &[u8])]) -> Vec<usize> {
     kept
 }
 
-/// Joins runs (which must not overlap) of one array: on the same grid, in
-/// address order, at most `MAX_GAP` records apart (records that failed a
-/// check split an array into runs). Indices into `runs`, each array's in
-/// address order.
-fn join_arrays(runs: &[(usize, &[u8])]) -> Vec<Vec<usize>> {
+/// Joins runs (which must not overlap) of one array: the same stride, in
+/// address order, at most `MAX_GAP` records apart on the same grid (records
+/// that failed a check split an array into runs). Indices into `runs`, each
+/// array's in address order.
+fn join_arrays(runs: &[Run]) -> Vec<Vec<usize>> {
     let mut order: Vec<usize> = (0..runs.len()).collect();
-    order.sort_by_key(|&i| runs[i].0);
+    order.sort_by_key(|&i| runs[i].start);
     let mut out: Vec<Vec<usize>> = Vec::new();
-    let mut end = 0usize;
+    // The last run's stride and where its next record would be.
+    let mut last: Option<(usize, usize)> = None;
     for i in order {
-        let (s, r) = runs[i];
-        let joins = s >= end && (s - end).is_multiple_of(SETTINGS_SIZE) && (s - end) / SETTINGS_SIZE <= MAX_GAP;
+        let r = &runs[i];
+        let joins = last.is_some_and(|(stride, next)| {
+            stride == r.stride
+                && r.start >= next
+                && (r.start - next).is_multiple_of(stride)
+                && (r.start - next) / stride <= MAX_GAP
+        });
         if joins && let Some(a) = out.last_mut() {
             a.push(i);
         } else {
             out.push(vec![i]);
         }
-        end = s.saturating_add(r.len());
+        last = Some((r.stride, r.at(r.count())));
     }
     out
 }
 
-/// Whether a run (records back to back) has a light that casts light.
-fn has_lit(run: &[u8]) -> bool {
-    run.chunks_exact(SETTINGS_SIZE)
-        .any(|r| lights(r).any(|e| e[LIGHT_FLAG] == 1 && f32_at(e, INTENSITY) > 0.0))
+/// Lit lights (in use, `light` set, intensity above zero) of a record.
+fn lit_lights(b: &[u8]) -> usize {
+    lights(b).filter(|e| e[LIGHT_FLAG] == 1 && f32_at(e, INTENSITY) > 0.0).count()
 }
 
 /// The same records (name pointers aside, which differ between copies).
@@ -681,19 +849,20 @@ fn same_content(a: &[u8], b: &[u8]) -> bool {
             .all(|(x, y)| x[..NAME_OFF] == y[..NAME_OFF])
 }
 
-/// One array: its runs (start, records back to back) in address order.
-type Array<'a> = Vec<(usize, &'a [u8])>;
+/// One array: its runs in address order.
+type Array<'a> = Vec<Run<'a>>;
 
-/// The same runs at the same places relative to the array's start, with
-/// the same records.
-fn same_array(a: &[(usize, &[u8])], b: &[(usize, &[u8])]) -> bool {
+/// The same runs (stride, place relative to the array's start, records).
+fn same_array(a: &[Run], b: &[Run]) -> bool {
     !a.is_empty()
         && a.len() == b.len()
-        && a.iter().zip(b).all(|(x, y)| x.0 - a[0].0 == y.0 - b[0].0 && same_content(x.1, y.1))
+        && a.iter().zip(b).all(|(x, y)| {
+            x.stride == y.stride && x.start - a[0].start == y.start - b[0].start && same_content(x.records, y.records)
+        })
 }
 
-fn array_records(a: &[(usize, &[u8])]) -> usize {
-    a.iter().map(|r| r.1.len() / SETTINGS_SIZE).sum()
+fn array_records(a: &[Run]) -> usize {
+    a.iter().map(Run::count).sum()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -710,7 +879,7 @@ enum Decision {
 fn decide(arrays: &[Array]) -> Decision {
     let mut groups: Vec<Vec<usize>> = Vec::new();
     for (i, a) in arrays.iter().enumerate() {
-        if array_records(a) < MIN_RUN || !a.iter().any(|r| has_lit(r.1)) {
+        if array_records(a) < MIN_RUN || !a.iter().any(|r| r.all().any(|rec| lit_lights(rec) > 0)) {
             continue;
         }
         match groups.iter_mut().find(|g| same_array(&arrays[g[0]], a)) {
@@ -723,6 +892,25 @@ fn decide(arrays: &[Array]) -> Decision {
         1 => Decision::Scale(groups.pop().unwrap()),
         _ => Decision::Ambiguous(groups),
     }
+}
+
+/// Whether single records (strong, in no array) are scaled one by one, from
+/// their ids: `Err` says why not.
+fn singles_verdict(ids: &[u8]) -> Result<(), String> {
+    if ids.is_empty() {
+        return Err("no strong single record".into());
+    }
+    if ids.len() > MAX_SINGLES {
+        return Err(format!("{} strong single records, more than {MAX_SINGLES} (too many to trust)", ids.len()));
+    }
+    let distinct = ids.iter().collect::<HashSet<_>>().len();
+    if distinct < MIN_DISTINCT_IDS {
+        return Err(format!(
+            "only {distinct} distinct ids among {} strong single records (at least {MIN_DISTINCT_IDS} wanted)",
+            ids.len()
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -761,17 +949,18 @@ fn stats<'a>(records: impl IntoIterator<Item = &'a [u8]>) -> Stats {
 }
 
 /// One run for the log.
-fn describe(start: usize, run: &[u8]) -> String {
-    let records: Vec<&[u8]> = run.chunks_exact(SETTINGS_SIZE).collect();
-    let s = stats(records.iter().copied());
-    let lit_records = records.iter().filter(|r| lights(r).any(|e| e[LIGHT_FLAG] == 1)).count();
-    let mut ids: Vec<u8> = records.iter().map(|r| r[0]).collect();
+fn describe(run: &Run) -> String {
+    let s = stats(run.all());
+    let lit_records = run.all().filter(|r| lights(r).any(|e| e[LIGHT_FLAG] == 1)).count();
+    let mut ids: Vec<u8> = run.all().map(|r| r[ID]).collect();
     ids.sort_unstable();
     ids.dedup();
     let shown: Vec<u8> = ids.iter().copied().take(24).collect();
     format!(
-        "{start:#x} x{} (lit records {lit_records}, lit lights {}, intensity {:.3}..{:.3} mean {:.3}, corona {:.3}..{:.3}, {} distinct ids {shown:?})",
-        records.len(),
+        "{:#x} x{} stride {:#x} (lit records {lit_records}, lit lights {}, intensity {:.3}..{:.3} mean {:.3}, corona {:.3}..{:.3}, {} distinct ids {shown:?})",
+        run.start,
+        run.count(),
+        run.stride,
         s.lit,
         s.min_i,
         s.max_i,
@@ -797,7 +986,7 @@ impl Field {
     }
 }
 
-/// (array address, record index, light index, field).
+/// (run address, record index, light index, field).
 type Key = (usize, u32, u8, Field);
 
 /// What was there (the original) and what was written, per key (f32 bits).
@@ -825,7 +1014,7 @@ impl SideTable {
     }
 }
 
-/// The writes for record `index` (bytes `rec`) of the array at `array`:
+/// The writes for record `index` (bytes `rec`) of the run at `array`:
 /// (light, field, value), lit lights in use only.
 fn plan_record(table: &mut SideTable, array: usize, index: usize, rec: &[u8], factor: f32) -> Vec<(usize, Field, f32)> {
     let corona_factor = factor.sqrt();
@@ -845,6 +1034,15 @@ fn plan_record(table: &mut SideTable, array: usize, index: usize, rec: &[u8], fa
     out
 }
 
+/// One class's share of a walk.
+#[derive(Debug, Default, Clone, Copy)]
+struct ClassCost {
+    regions: usize,
+    region_bytes: u64,
+    read_bytes: u64,
+    records: usize,
+}
+
 #[derive(Debug, Default)]
 struct Cost {
     regions: usize,
@@ -857,12 +1055,14 @@ struct Cost {
     records: usize,
     dropped: usize,
     truncated: bool,
+    by_class: [ClassCost; 5],
 }
 
 /// One walk's state.
 struct Walk {
     cost: Cost,
-    addrs: Vec<usize>,
+    found: Vec<(usize, Class)>,
+    class: Class,
     deadline: Instant,
     chunks: usize,
     /// The region being read: bytes and time spent in the kernel's copies.
@@ -901,12 +1101,14 @@ impl Walk {
             self.region_read += new;
             if ok {
                 self.cost.read_bytes += new;
+                self.cost.by_class[self.class as usize].read_bytes += new;
                 let (found, candidates) = find_records(&buf[..want], at, CHUNK);
                 self.cost.candidates += candidates;
                 self.cost.records += found.len();
+                self.cost.by_class[self.class as usize].records += found.len();
                 for a in found {
-                    if self.addrs.len() < MAX_ADDRS {
-                        self.addrs.push(a);
+                    if self.found.len() < MAX_ADDRS {
+                        self.found.push((a, self.class));
                     } else {
                         self.cost.dropped += 1;
                     }
@@ -986,10 +1188,12 @@ impl Walk {
     }
 }
 
-/// Walks the address space: every eligible region outside the title's
-/// image and outside `skip` (our scratch reservation's base).
-fn walk_memory(buf: &mut [u8], skip: usize, image: (usize, usize), walk: &mut Walk) {
+/// The eligible regions outside the title's image and outside `skip` (our
+/// scratch reservation's base): (from, to, class), in the order to read
+/// them (class, then address).
+fn list_regions(skip: usize, image: (usize, usize)) -> Vec<(usize, usize, Class)> {
     use windows_sys::Win32::System::Memory::{MEMORY_BASIC_INFORMATION, VirtualQuery};
+    let mut out = Vec::new();
     let mut at = LOWEST;
     while at < HIGHEST {
         let mut info = MEMORY_BASIC_INFORMATION::default();
@@ -1005,22 +1209,35 @@ fn walk_memory(buf: &mut [u8], skip: usize, image: (usize, usize), walk: &mut Wa
         }
         let in_image = from >= image.0 && from < image.1;
         if eligible(info.State, info.Type, info.Protect) && info.AllocationBase as usize != skip && !in_image {
-            walk.cost.regions += 1;
-            walk.cost.region_bytes += (to - from) as u64;
-            if let Flow::Stop = walk.region(from, to, buf) {
-                return;
-            }
+            out.push((from, to, classify(from, info.Type)));
         }
         at = to;
     }
+    out.sort_by_key(|&(from, _, class)| (class, from));
+    out
 }
 
-/// Extends the run at `start` (`n` records) one record at a time both ways
-/// while the next record validates.
-fn extend(start: usize, n: usize, rec: &mut [u8]) -> (usize, usize) {
+/// Reads the regions in order until the budget ends.
+fn walk_memory(regions: &[(usize, usize, Class)], buf: &mut [u8], walk: &mut Walk) {
+    for &(from, to, class) in regions {
+        walk.class = class;
+        walk.cost.regions += 1;
+        walk.cost.region_bytes += (to - from) as u64;
+        let c = &mut walk.cost.by_class[class as usize];
+        c.regions += 1;
+        c.region_bytes += (to - from) as u64;
+        if let Flow::Stop = walk.region(from, to, buf) {
+            return;
+        }
+    }
+}
+
+/// Extends the run at `start` (`n` records `stride` apart) one record at a
+/// time both ways while the next record validates.
+fn extend(start: usize, n: usize, stride: usize, rec: &mut [u8]) -> (usize, usize) {
     let (mut s, mut n) = (start, n);
     for _ in 0..MAX_EXTEND {
-        let Some(prev) = s.checked_sub(SETTINGS_SIZE) else { break };
+        let Some(prev) = s.checked_sub(stride) else { break };
         if !(ptr_ok(prev) && read_into(prev, rec) && check_settings(rec).is_ok()) {
             break;
         }
@@ -1028,7 +1245,7 @@ fn extend(start: usize, n: usize, rec: &mut [u8]) -> (usize, usize) {
         n += 1;
     }
     for _ in 0..MAX_EXTEND {
-        let Some(next) = s.checked_add(n * SETTINGS_SIZE) else { break };
+        let Some(next) = s.checked_add(n * stride) else { break };
         if !(read_into(next, rec) && check_settings(rec).is_ok()) {
             break;
         }
@@ -1037,9 +1254,20 @@ fn extend(start: usize, n: usize, rec: &mut [u8]) -> (usize, usize) {
     (s, n)
 }
 
+/// Reads the `n` records `stride` apart from `start` back to back into
+/// `dst` (room for them checked by the caller), each checked again: `false`
+/// if one cannot be read or no longer validates.
+fn snapshot(start: usize, stride: usize, n: usize, dst: &mut [u8]) -> bool {
+    (0..n).all(|i| {
+        let d = &mut dst[i * SETTINGS_SIZE..(i + 1) * SETTINGS_SIZE];
+        read_into(start + i * stride, d) && check_settings(d).is_ok()
+    })
+}
+
 #[derive(Debug, Default)]
 struct Applied {
-    arrays: usize,
+    /// Runs with a record that still read as validated.
+    runs: usize,
     records: usize,
     lights: usize,
     coronas: usize,
@@ -1048,25 +1276,27 @@ struct Applied {
     not_writable: usize,
 }
 
-/// Scales the lit lights of these runs (start, snapshot), each record only
-/// if it still reads as its snapshot.
-fn apply(runs: &[(usize, &[u8])], factor: f32) -> Applied {
+/// Scales the lit lights of these runs, each record only if it is writable
+/// and still reads as its snapshot.
+fn apply(runs: &[Run], factor: f32) -> Applied {
     let mut table = TABLE.lock().unwrap_or_else(|e| e.into_inner());
     let mut done = Applied::default();
     let mut now = [0u8; SETTINGS_SIZE];
-    for &(start, run) in runs {
-        if !mapped(start, run.len(), true) {
-            done.not_writable += 1;
-            continue;
-        }
-        done.arrays += 1;
-        for (i, rec) in run.chunks_exact(SETTINGS_SIZE).enumerate() {
-            let at = start + i * SETTINGS_SIZE;
+    for run in runs {
+        let mut verified = false;
+        for i in 0..run.count() {
+            let at = run.at(i);
+            let rec = run.record(i);
+            if !writable(at, SETTINGS_SIZE) {
+                done.not_writable += 1;
+                continue;
+            }
             if !read_into(at, &mut now) || now[..] != *rec {
                 done.changed += 1;
                 continue;
             }
-            let writes = plan_record(&mut table, start, i, rec, factor);
+            verified = true;
+            let writes = plan_record(&mut table, run.start, i, rec, factor);
             if writes.is_empty() {
                 continue;
             }
@@ -1082,14 +1312,58 @@ fn apply(runs: &[(usize, &[u8])], factor: f32) -> Applied {
                 }
             }
         }
+        done.runs += usize::from(verified);
     }
     done
 }
 
-/// One scan (on its own thread): `true` when the array was found (scaled,
-/// or nothing to write at factor 1.0), so no further scan runs.
+/// A valid record found by the walk, read again.
+struct Found {
+    at: usize,
+    class: Class,
+    id: u8,
+    count: usize,
+    lit: usize,
+    min_i: f32,
+    max_i: f32,
+    strength: u32,
+}
+
+/// Scales `runs` (or says that factor 1.0 writes nothing) and logs it:
+/// `true` when done (something scaled, or nothing left to scale).
+fn scale_and_log(number: usize, what: &str, runs: &[Run], factor: f32) -> bool {
+    if factor <= 1.0 {
+        tracing::info!(scan = number, "siren lights: found {what}, LARP_SIREN_LIGHTS is 1.0 so nothing is scaled");
+        return true;
+    }
+    let done = apply(runs, factor);
+    tracing::info!(
+        scan = number,
+        runs = done.runs,
+        records = done.records,
+        entries = done.lights,
+        coronas = done.coronas,
+        factor,
+        corona_factor = factor.sqrt(),
+        changed = done.changed,
+        failed = done.failed,
+        not_writable = done.not_writable,
+        "siren lights: scaled {} records ({} lit entries) by {factor}: {what}",
+        done.records,
+        done.lights
+    );
+    tracing::info!(
+        "siren lights: vehicles hold only a siren settings id, so they should read these records live; if the title copies them per vehicle at spawn, only vehicles created from now on change"
+    );
+    // Records that changed under the scan are looked at again by the next one.
+    done.records > 0 || (done.runs > 0 && done.changed == 0)
+}
+
+/// One scan (on its own thread): `true` when done (scaled, or nothing to
+/// write at factor 1.0), so no further scan runs.
 fn scan_attempt(base: usize, number: usize, factor: f32) -> bool {
     use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
+    const MIB: u64 = 1 << 20;
     // SAFETY: this thread's own pseudo handle.
     unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
     let started = Instant::now();
@@ -1100,53 +1374,95 @@ fn scan_attempt(base: usize, number: usize, factor: f32) -> bool {
     let skip = scratch.at as usize;
     let image = (base, base + IMAGE_LEN.load(Ordering::Relaxed));
     let (buf, snap) = scratch.bytes().split_at_mut(CHUNK + SETTINGS_SIZE);
+    let (snap_runs, snap_singles) = snap.split_at_mut(SNAPSHOT_CAP / 2);
+    let regions = list_regions(skip, image);
     let mut walk = Walk {
         cost: Cost::default(),
-        addrs: Vec::new(),
+        found: Vec::new(),
+        class: Class::TitleHeap,
         deadline: started + MAX_SCAN,
         chunks: 0,
         region_read: 0,
         region_ns: 0,
     };
-    walk_memory(buf, skip, image, &mut walk);
+    walk_memory(&regions, buf, &mut walk);
     let walk_ms = started.elapsed().as_millis() as u64;
 
-    let all = runs(&walk.addrs);
-    let singles = all.iter().filter(|r| r.1 < MIN_RUN).count();
+    // Every valid record read again (memory may have moved on).
     let mut rec = [0u8; SETTINGS_SIZE];
-    let mut long: Vec<(usize, usize)> =
-        all.into_iter().filter(|r| r.1 >= MIN_RUN).map(|(s, n)| extend(s, n, &mut rec)).collect();
+    let mut found: Vec<Found> = Vec::new();
+    for &(at, class) in &walk.found {
+        if !read_into(at, &mut rec) || check_settings(&rec).is_err() {
+            continue;
+        }
+        let s = stats([rec.as_slice()]);
+        found.push(Found {
+            at,
+            class,
+            id: rec[ID],
+            count: light_count(&rec),
+            lit: lit_lights(&rec),
+            min_i: s.min_i,
+            max_i: s.max_i,
+            strength: strength(&rec),
+        });
+    }
+    let addrs: Vec<usize> = found.iter().map(|f| f.at).collect();
+    let (top_distances, distance_total) = distances(&addrs, DISTANCES_LOGGED);
+    let stride = other_stride(&top_distances, distance_total);
+
+    // Runs 0x5e8 apart, and at another stride if the distances show one.
+    let mut long: Vec<(usize, usize, usize)> = Vec::new();
+    for s in std::iter::once(SETTINGS_SIZE).chain(stride) {
+        for (start, n) in runs(&addrs, s).into_iter().filter(|r| r.1 >= MIN_RUN) {
+            let (start, n) = extend(start, n, s, &mut rec);
+            long.push((start, n, s));
+        }
+    }
     long.sort_unstable();
     long.dedup();
     long.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-
-    // Snapshots, read again whole and checked again.
-    let mut taken: Vec<(usize, usize, usize)> = Vec::new();
+    let mut placed: Vec<(usize, usize, usize, usize)> = Vec::new();
     let (mut off, mut changed, mut over_cap) = (0usize, 0usize, 0usize);
-    for &(s, n) in &long {
+    for &(start, n, s) in &long {
         let len = n * SETTINGS_SIZE;
-        if off + len > snap.len() {
+        if off + len > snap_runs.len() {
             over_cap += 1;
             continue;
         }
-        let dst = &mut snap[off..off + len];
-        if !read_into(s, dst) || dst.chunks_exact(SETTINGS_SIZE).any(|r| check_settings(r).is_err()) {
+        if !snapshot(start, s, n, &mut snap_runs[off..off + len]) {
             changed += 1;
             continue;
         }
-        taken.push((s, off, len));
+        placed.push((start, s, off, len));
         off += len;
     }
-    let snap = &*snap;
-    let pairs: Vec<(usize, &[u8])> = taken.iter().map(|&(s, o, l)| (s, &snap[o..o + l])).collect();
-    let kept: Vec<(usize, &[u8])> = keep_best(&pairs).into_iter().map(|i| pairs[i]).collect();
-    let overlapping = pairs.len() - kept.len();
+    let snap_runs = &*snap_runs;
+    let all_runs: Vec<Run> =
+        placed.iter().map(|&(start, stride, o, l)| Run { start, stride, records: &snap_runs[o..o + l] }).collect();
+    let kept: Vec<Run> = keep_best(&all_runs).into_iter().map(|i| all_runs[i]).collect();
+    let overlapping = all_runs.len() - kept.len();
     let arrays: Vec<Array> = join_arrays(&kept).iter().map(|idx| idx.iter().map(|&k| kept[k]).collect()).collect();
+    let in_arrays: HashSet<usize> = kept.iter().flat_map(|r| (0..r.count()).map(|i| r.at(i))).collect();
+
     let c = &walk.cost;
-    const MIB: u64 = 1 << 20;
+    let classes: Vec<String> = CLASSES
+        .iter()
+        .map(|&k| {
+            let b = &c.by_class[k as usize];
+            format!(
+                "{k:?} {} regions {} MB, read {} MB, {} records",
+                b.regions,
+                b.region_bytes / MIB,
+                b.read_bytes / MIB,
+                b.records
+            )
+        })
+        .collect();
     tracing::info!(
         scan = number,
         regions = c.regions,
+        listed = regions.len(),
         region_mb = c.region_bytes / MIB,
         read_mb = c.read_bytes / MIB,
         not_resident_mb = c.not_resident / MIB,
@@ -1154,9 +1470,9 @@ fn scan_attempt(base: usize, number: usize, factor: f32) -> bool {
         slow_regions = c.slow_regions,
         candidates = c.candidates,
         records = c.records,
+        still_valid = found.len(),
         dropped = c.dropped,
-        single_records = singles,
-        runs = pairs.len(),
+        runs = all_runs.len(),
         overlapping,
         arrays = arrays.len(),
         changed,
@@ -1164,13 +1480,39 @@ fn scan_attempt(base: usize, number: usize, factor: f32) -> bool {
         truncated = c.truncated,
         walk_ms,
         ms = started.elapsed().as_millis() as u64,
+        by_class = %classes.join("; "),
         "siren lights: scan {number} cost"
     );
+    let shown: Vec<String> = top_distances.iter().map(|&(d, n)| format!("{d:#x}x{n}")).collect();
+    tracing::info!(
+        scan = number,
+        counted = distance_total,
+        top = %shown.join(", "),
+        other_stride = %stride.map_or("none".to_string(), |s| format!("{s:#x}")),
+        "siren lights: scan {number} distances between consecutive valid records"
+    );
+    let mut strongest: Vec<&Found> = found.iter().collect();
+    strongest.sort_by(|a, b| b.strength.cmp(&a.strength).then(a.at.cmp(&b.at)));
+    for (k, f) in strongest.iter().take(STRONG_LOGGED).enumerate() {
+        tracing::info!(
+            scan = number,
+            "siren lights: strong record {k}: {:#x} {:?} id {} lights {} lit {} intensity {:.3}..{:.3} strength {}{}",
+            f.at,
+            f.class,
+            f.id,
+            f.count,
+            f.lit,
+            f.min_i,
+            f.max_i,
+            f.strength,
+            if in_arrays.contains(&f.at) { " (in an array)" } else { "" }
+        );
+    }
     let mut by_size: Vec<usize> = (0..arrays.len()).collect();
     by_size.sort_by_key(|&i| std::cmp::Reverse(array_records(&arrays[i])));
-    for &i in by_size.iter().take(RUNS_LOGGED) {
+    for &i in by_size.iter().take(ARRAYS_LOGGED) {
         let a = &arrays[i];
-        let parts: Vec<String> = a.iter().map(|&(s, r)| describe(s, r)).collect();
+        let parts: Vec<String> = a.iter().map(describe).collect();
         tracing::info!(
             scan = number,
             "siren lights: array {i}: {} records in {} runs: {}",
@@ -1179,22 +1521,14 @@ fn scan_attempt(base: usize, number: usize, factor: f32) -> bool {
             parts.join("; ")
         );
     }
-    let name = |i: usize| format!("{:#x}x{}", arrays[i][0].0, array_records(&arrays[i]));
+    let name = |i: usize| format!("{:#x}x{}", arrays[i][0].start, array_records(&arrays[i]));
 
-    let chosen: Vec<usize> = match decide(&arrays) {
-        Decision::Nothing => {
-            tracing::info!(
-                scan = number,
-                runs = pairs.len(),
-                single_records = singles,
-                records = c.records,
-                read_mb = c.read_bytes / MIB,
-                truncated = c.truncated,
-                "siren lights: scan found no siren settings array (no run of 2+ valid records with a lit light), nothing is scaled"
-            );
-            return false;
+    match decide(&arrays) {
+        Decision::Scale(idx) => {
+            let what = format!("the siren settings array {}", idx.iter().map(|&i| name(i)).collect::<Vec<_>>().join("="));
+            let targets: Vec<Run> = idx.iter().flat_map(|&i| arrays[i].iter().copied()).collect();
+            return scale_and_log(number, &what, &targets, factor);
         }
-        Decision::Scale(idx) => idx,
         Decision::Ambiguous(groups) => {
             let listed: Vec<String> =
                 groups.iter().map(|g| g.iter().map(|&i| name(i)).collect::<Vec<_>>().join("=")).collect();
@@ -1207,43 +1541,49 @@ fn scan_attempt(base: usize, number: usize, factor: f32) -> bool {
                 );
                 return false;
             }
-            tracing::info!(scan = number, arrays = %listed.join(", "), "siren lights: different arrays validated, all scaled (LARP_SIREN_LIGHTS_ALL_ARRAYS)");
-            groups.into_iter().flatten().collect()
+            let what = format!("{} different arrays (LARP_SIREN_LIGHTS_ALL_ARRAYS) {}", groups.len(), listed.join(", "));
+            let targets: Vec<Run> = groups.iter().flatten().flat_map(|&i| arrays[i].iter().copied()).collect();
+            return scale_and_log(number, &what, &targets, factor);
         }
-    };
-    let listed: Vec<String> = chosen.iter().map(|&i| name(i)).collect();
-    if factor <= 1.0 {
+        Decision::Nothing => {}
+    }
+
+    // No array: strong single records (a lit light, in no run) allocated one by one?
+    let singles: Vec<&Found> = found.iter().filter(|f| f.lit > 0 && !in_arrays.contains(&f.at)).collect();
+    let ids: Vec<u8> = singles.iter().map(|f| f.id).collect();
+    if let Err(why) = singles_verdict(&ids) {
         tracing::info!(
             scan = number,
-            arrays = %listed.join(", "),
-            "siren lights: found the siren settings array, LARP_SIREN_LIGHTS is 1.0 so nothing is scaled"
+            records = c.records,
+            still_valid = found.len(),
+            runs = all_runs.len(),
+            read_mb = c.read_bytes / MIB,
+            truncated = c.truncated,
+            "siren lights: scan found no siren settings array (no run of 2+ valid records with a lit light), nothing is scaled: {why}"
         );
-        return true;
+        return false;
     }
-    let targets: Vec<(usize, &[u8])> = chosen.iter().flat_map(|&i| arrays[i].iter().copied()).collect();
-    let done = apply(&targets, factor);
-    tracing::info!(
-        scan = number,
-        arrays = %listed.join(", "),
-        runs = done.arrays,
-        records = done.records,
-        entries = done.lights,
-        coronas = done.coronas,
-        factor,
-        corona_factor = factor.sqrt(),
-        changed = done.changed,
-        failed = done.failed,
-        not_writable = done.not_writable,
-        "siren lights: scaled {} records ({} lit entries) by {factor}",
-        done.records,
-        done.lights
+    let mut placed: Vec<(usize, usize)> = Vec::new();
+    let mut moved = 0usize;
+    for (k, f) in singles.iter().enumerate() {
+        let o = k * SETTINGS_SIZE;
+        if snapshot(f.at, SETTINGS_SIZE, 1, &mut snap_singles[o..o + SETTINGS_SIZE]) {
+            placed.push((f.at, o));
+        } else {
+            moved += 1;
+        }
+    }
+    let snap_singles = &*snap_singles;
+    let targets: Vec<Run> = placed
+        .iter()
+        .map(|&(at, o)| Run { start: at, stride: SETTINGS_SIZE, records: &snap_singles[o..o + SETTINGS_SIZE] })
+        .collect();
+    let distinct = ids.iter().collect::<HashSet<_>>().len();
+    let what = format!(
+        "{} single records allocated one by one ({distinct} distinct ids, {moved} changed before the snapshot)",
+        targets.len()
     );
-    tracing::info!(
-        "siren lights: vehicles hold only a siren settings id, so they should read these records live; if the title copies them per vehicle at spawn, only vehicles created from now on change"
-    );
-    // Found: something scaled, or nothing left to scale; records that
-    // changed under the scan are looked at again by the next one.
-    done.records > 0 || (done.arrays > 0 && done.changed == 0)
+    scale_and_log(number, &what, &targets, factor)
 }
 
 #[cfg(test)]
@@ -1253,12 +1593,13 @@ mod tests {
     /// A valid record: light count `count`, `lit` = (light, intensity, corona intensity).
     fn record(id: u8, count: u32, lit: &[(usize, f32, f32)]) -> Vec<u8> {
         let mut b = vec![0u8; SETTINGS_SIZE];
-        b[0] = id;
-        b[TIME_MULTIPLIER..TIME_MULTIPLIER + 4].copy_from_slice(&1.0f32.to_le_bytes());
-        b[FALLOFF_MAX..FALLOFF_MAX + 4].copy_from_slice(&50.0f32.to_le_bytes());
-        b[FALLOFF_EXPONENT..FALLOFF_EXPONENT + 4].copy_from_slice(&8.0f32.to_le_bytes());
-        b[INNER_CONE..INNER_CONE + 4].copy_from_slice(&30.0f32.to_le_bytes());
-        b[OUTER_CONE..OUTER_CONE + 4].copy_from_slice(&60.0f32.to_le_bytes());
+        b[ID] = id;
+        put_f32(&mut b, TIME_MULTIPLIER, 1.0);
+        put_f32(&mut b, FALLOFF_MAX, 50.0);
+        put_f32(&mut b, FALLOFF_EXPONENT, 8.0);
+        put_f32(&mut b, INNER_CONE, 30.0);
+        put_f32(&mut b, OUTER_CONE, 60.0);
+        b[TEXTURE_NAME..TEXTURE_NAME + 4].copy_from_slice(&0x1234_5678u32.to_le_bytes());
         b[SEQUENCER_BPM..SEQUENCER_BPM + 4].copy_from_slice(&220u32.to_le_bytes());
         b[0x24..0x28].copy_from_slice(&0xdead_beefu32.to_le_bytes());
         for m in MULTIPLES {
@@ -1267,25 +1608,36 @@ mod tests {
         b[LIGHT_COUNT_OFF..LIGHT_COUNT_OFF + 4].copy_from_slice(&count.to_le_bytes());
         for l in 0..LIGHTS {
             let e = LIGHTS_OFF + l * LIGHT_SIZE;
-            b[e + INTENSITY..e + INTENSITY + 4].copy_from_slice(&0.5f32.to_le_bytes());
+            put_f32(&mut b, e + INTENSITY, 0.5);
             b[e + COLOR..e + COLOR + 4].copy_from_slice(&0xffff_0000u32.to_le_bytes());
-            b[e + FLASHINESS..e + FLASHINESS + 4].copy_from_slice(&std::f32::consts::PI.to_le_bytes());
-            b[e + ROTATION + 0x0c..e + ROTATION + 0x10].copy_from_slice(&0xaaaa_5555u32.to_le_bytes());
+            put_f32(&mut b, e + ROTATION + 4, 0.25 * l as f32);
+            b[e + ROTATION + MOTION_SEQUENCER..e + ROTATION + MOTION_SEQUENCER + 4]
+                .copy_from_slice(&0xaaaa_5555u32.to_le_bytes());
             b[e + ROTATION + 0x10] = 1;
-            b[e + CORONA_PULL..e + CORONA_PULL + 4].copy_from_slice(&0.15f32.to_le_bytes());
+            put_f32(&mut b, e + FLASHINESS, std::f32::consts::PI);
+            put_f32(&mut b, e + CORONA_PULL, 0.15);
             b[e + LIGHT_GROUP + 1] = 200;
         }
         for &(l, i, c) in lit {
             let e = LIGHTS_OFF + l * LIGHT_SIZE;
             b[e + LIGHT_FLAG] = 1;
-            b[e + INTENSITY..e + INTENSITY + 4].copy_from_slice(&i.to_le_bytes());
-            b[e + CORONA_INTENSITY..e + CORONA_INTENSITY + 4].copy_from_slice(&c.to_le_bytes());
+            put_f32(&mut b, e + INTENSITY, i);
+            put_f32(&mut b, e + CORONA_INTENSITY, c);
         }
         b
     }
 
     fn put_f32(b: &mut [u8], off: usize, v: f32) {
         b[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    fn put_u32(b: &mut [u8], off: usize, v: u32) {
+        b[off..off + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    /// A run over owned bytes.
+    fn run(start: usize, stride: usize, records: &[u8]) -> Run<'_> {
+        Run { start, stride, records }
     }
 
     #[test]
@@ -1323,64 +1675,102 @@ mod tests {
         // A small integer read as a float is denormal.
         assert!(!sane(f32::from_bits(20), 0.0, 1.0));
         assert!(!sane(f32::from_bits(0x0000_7fff), 0.0, 1.0));
+        assert!(positive(1.0, 2.0));
+        assert!(!positive(0.0, 2.0));
+        assert!(!positive(-1.0, 2.0));
     }
 
     #[test]
     fn sirens_settings_checks() {
         let good = record(7, 20, &[(0, 2.0, 1.5)]);
         assert_eq!(check_settings(&good), Ok(()));
+        assert!(cheap_candidate(&good));
         assert_eq!(check_settings(&good[1..]), Err("size"));
-        let mut bad = good.clone();
-        bad[LIGHTS_OFF + 3 * LIGHT_SIZE + 0x46] = 2;
-        assert_eq!(check_settings(&bad), Err("light bools not 0/1"));
-        let mut bad = good.clone();
-        bad[LIGHTS_OFF + 3 * LIGHT_SIZE + CORONA_FACE_CAMERA] = 9;
-        assert_eq!(check_settings(&bad), Err("light bools not 0/1"));
-        let mut bad = good.clone();
-        put_f32(&mut bad, INNER_CONE, f32::NAN);
-        assert_eq!(check_settings(&bad), Err("cone angles"));
-        let mut bad = good.clone();
-        bad[NAME_OFF + 7] = 0xff;
-        assert_eq!(check_settings(&bad), Err("name pointer implausible"));
-        let mut bad = good.clone();
-        bad[LIGHT_COUNT_OFF..LIGHT_COUNT_OFF + 4].copy_from_slice(&21u32.to_le_bytes());
-        assert_eq!(check_settings(&bad), Err("light count not 1..=20"));
-        let mut bad = good.clone();
-        bad[LIGHT_COUNT_OFF..LIGHT_COUNT_OFF + 4].copy_from_slice(&0u32.to_le_bytes());
-        assert_eq!(check_settings(&bad), Err("light count not 1..=20"));
-        let mut bad = good.clone();
-        bad[LIGHTS_OFF + ROTATION + 0x11] = 3;
-        assert_eq!(check_settings(&bad), Err("rotation"));
-        let mut bad = good.clone();
-        put_f32(&mut bad, LIGHTS_OFF + LIGHT_SIZE + FLASHINESS + 8, f32::from_bits(7));
-        assert_eq!(check_settings(&bad), Err("flashiness"));
-        let mut bad = good.clone();
-        bad[SEQUENCER_BPM..SEQUENCER_BPM + 4].copy_from_slice(&0x4000_0000u32.to_le_bytes());
-        assert_eq!(check_settings(&bad), Err("sequencerBpm"));
-        let mut bad = good.clone();
-        bad[USE_REAL_LIGHTS_OFF] = 7;
-        assert_eq!(check_settings(&bad), Err("useRealLights not a bool"));
-        let mut bad = good.clone();
-        bad[LIGHTS_OFF + LIGHT_GROUP] = 200;
-        assert_eq!(check_settings(&bad), Err("lightGroup"));
-        let mut bad = good.clone();
-        put_f32(&mut bad, LIGHTS_OFF + 2 * LIGHT_SIZE + INTENSITY, -1.0);
-        assert_eq!(check_settings(&bad), Err("light intensity"));
-        // No colour anywhere: zeros with a count are not a record.
-        let mut bad = good.clone();
-        for l in 0..LIGHTS {
-            let e = LIGHTS_OFF + l * LIGHT_SIZE + COLOR;
-            bad[e..e + 4].fill(0);
+        let cases: &[(&str, fn(&mut [u8]))] = &[
+            ("id", |b: &mut [u8]| b[ID] = 0),
+            ("id", |b: &mut [u8]| b[ID] = 0xff),
+            ("light count not 1..=20", |b: &mut [u8]| put_u32(b, LIGHT_COUNT_OFF, 21)),
+            ("light count not 1..=20", |b: &mut [u8]| put_u32(b, LIGHT_COUNT_OFF, 0)),
+            ("timeMultiplier", |b: &mut [u8]| put_f32(b, TIME_MULTIPLIER, 0.0)),
+            ("falloff", |b: &mut [u8]| put_f32(b, FALLOFF_MAX, 0.0)),
+            ("cone angles", |b: &mut [u8]| put_f32(b, INNER_CONE, f32::NAN)),
+            ("lightOffset", |b: &mut [u8]| put_f32(b, LIGHT_OFFSET, 5.0e3)),
+            ("sequencerBpm", |b: &mut [u8]| put_u32(b, SEQUENCER_BPM, 0)),
+            ("sequencerBpm", |b: &mut [u8]| put_u32(b, SEQUENCER_BPM, 0x4000_0000)),
+            ("head/tail multiples", |b: &mut [u8]| b[MULTIPLES.start + 2] = 0),
+            ("useRealLights not a bool", |b: &mut [u8]| b[USE_REAL_LIGHTS_OFF] = 7),
+            ("name pointer implausible", |b: &mut [u8]| b[NAME_OFF + 7] = 0xff),
+            ("light bools not 0/1", |b: &mut [u8]| b[LIGHTS_OFF + 3 * LIGHT_SIZE + 0x46] = 2),
+            ("light bools not 0/1", |b: &mut [u8]| b[LIGHTS_OFF + 3 * LIGHT_SIZE + CORONA_FACE_CAMERA] = 9),
+            ("rotation", |b: &mut [u8]| b[LIGHTS_OFF + ROTATION + 0x11] = 3),
+            ("flashiness", |b: &mut [u8]| put_f32(b, LIGHTS_OFF + LIGHT_SIZE + FLASHINESS + 8, f32::from_bits(7))),
+            ("lightGroup", |b: &mut [u8]| b[LIGHTS_OFF + LIGHT_GROUP] = 200),
+            ("light intensity", |b: &mut [u8]| put_f32(b, LIGHTS_OFF + 2 * LIGHT_SIZE + INTENSITY, -1.0)),
+            // Colours without alpha: not how real data is written.
+            (
+                "colours",
+                |b: &mut [u8]| {
+                    for l in 0..LIGHTS {
+                        put_u32(b, LIGHTS_OFF + l * LIGHT_SIZE + COLOR, 0x00ff_0000);
+                    }
+                },
+            ),
+            (
+                "sequencers",
+                |b: &mut [u8]| {
+                    for l in 0..LIGHTS {
+                        put_u32(b, LIGHTS_OFF + l * LIGHT_SIZE + ROTATION + MOTION_SEQUENCER, 0);
+                    }
+                },
+            ),
+            (
+                "lights identical",
+                |b: &mut [u8]| {
+                    let first = b[LIGHTS_OFF..LIGHTS_OFF + LIGHT_SIZE].to_vec();
+                    for l in 1..LIGHTS {
+                        b[LIGHTS_OFF + l * LIGHT_SIZE..LIGHTS_OFF + (l + 1) * LIGHT_SIZE].copy_from_slice(&first);
+                    }
+                },
+            ),
+        ];
+        for (want, change) in cases {
+            let mut bad = good.clone();
+            change(&mut bad);
+            assert_eq!(check_settings(&bad), Err(*want), "{want}");
         }
-        assert_eq!(check_settings(&bad), Err("no light has a colour"));
-        // Lights past the count are neither checked nor scaled.
+        // Half the lights coloured is enough.
+        let mut half = good.clone();
+        for l in 0..LIGHTS / 2 {
+            put_u32(&mut half, LIGHTS_OFF + l * LIGHT_SIZE + COLOR, 0);
+        }
+        assert_eq!(check_settings(&half), Ok(()));
+        // Lights past the count are not checked beyond their bools.
         let mut short = record(8, 2, &[(1, 2.0, 1.0)]);
-        short[LIGHTS_OFF + 5 * LIGHT_SIZE + 0x42] = 0x7f;
+        put_f32(&mut short, LIGHTS_OFF + 5 * LIGHT_SIZE + INTENSITY, f32::NAN);
         assert_eq!(check_settings(&short), Ok(()));
         assert_eq!(lights(&short).count(), 2);
+        short[LIGHTS_OFF + 5 * LIGHT_SIZE + 0x42] = 0x7f;
+        assert_eq!(check_settings(&short), Err("unused light bools"));
+        // Zeroed and constant-filled memory fails the cheap test.
         let mut zeros = vec![0u8; SETTINGS_SIZE];
         zeros[LIGHT_COUNT_OFF] = 20;
+        assert!(!cheap_candidate(&zeros));
         assert!(check_settings(&zeros).is_err());
+        for fill in [0x01u8, 0x05, 0x14, 0x3f, 0xff] {
+            let filled = vec![fill; SETTINGS_SIZE];
+            assert!(!cheap_candidate(&filled), "{fill:#x}");
+            assert!(check_settings(&filled).is_err(), "{fill:#x}");
+        }
+    }
+
+    #[test]
+    fn sirens_strength_orders_richer_records_first() {
+        let rich = record(1, 20, &[(0, 2.0, 1.0), (1, 2.0, 1.0)]);
+        let mut poor = record(2, 4, &[]);
+        poor[TEXTURE_NAME..TEXTURE_NAME + 4].fill(0);
+        assert!(strength(&rich) > strength(&poor));
+        // 20 lights, 20 distinct, 2 lit, a texture: 40 + 20 + 2 + 8.
+        assert_eq!(strength(&rich), 70);
     }
 
     #[test]
@@ -1394,10 +1784,12 @@ mod tests {
         // Light 3 lit but past a count of 2.
         let c = record(1, 2, &[(3, 9.0, 9.0)]);
         assert_eq!(stats([c.as_slice()]), Stats::default());
+        assert_eq!(lit_lights(&b), 2);
+        assert_eq!(lit_lights(&c), 0);
     }
 
     #[test]
-    fn sirens_eligible_regions() {
+    fn sirens_regions_eligible_and_classed() {
         use windows_sys::Win32::System::Memory::{
             MEM_COMMIT, MEM_IMAGE, MEM_MAPPED, MEM_PRIVATE, MEM_RESERVE, PAGE_EXECUTE_READWRITE, PAGE_GUARD,
             PAGE_NOCACHE, PAGE_READONLY, PAGE_READWRITE, PAGE_WRITECOMBINE,
@@ -1411,6 +1803,18 @@ mod tests {
         assert!(!eligible(MEM_COMMIT, MEM_PRIVATE, PAGE_READWRITE | PAGE_GUARD));
         assert!(!eligible(MEM_COMMIT, MEM_PRIVATE, PAGE_READWRITE | PAGE_NOCACHE));
         assert!(!eligible(MEM_COMMIT, MEM_PRIVATE, PAGE_READWRITE | PAGE_WRITECOMBINE));
+        assert_eq!(classify(0x2_0000_0000, MEM_PRIVATE), Class::TitleHeap);
+        assert_eq!(classify(0xff_0000_0000, MEM_MAPPED), Class::TitleViews);
+        assert_eq!(classify(0x7fff_0000, MEM_PRIVATE), Class::Low4G);
+        assert_eq!(classify(0x7fff_0000, MEM_MAPPED), Class::Low4G);
+        assert_eq!(classify(0x1f0_0000_0000, MEM_PRIVATE), Class::HostHeap);
+        assert_eq!(classify(0x1f0_0000_0000, MEM_MAPPED), Class::HostViews);
+        // The title's memory is read first.
+        let mut v = CLASSES.to_vec();
+        v.reverse();
+        v.sort();
+        assert_eq!(v, CLASSES.to_vec());
+        assert_eq!(CLASSES.iter().map(|&k| k as usize).collect::<Vec<_>>(), vec![0, 1, 2, 3, 4]);
     }
 
     /// `records` back to back from offset `at` of a buffer of `len` bytes of noise.
@@ -1438,7 +1842,8 @@ mod tests {
 
     #[test]
     fn sirens_scan_buffer_finds_the_array() {
-        let recs: Vec<Vec<u8>> = (0..5u8).map(|i| record(i, 20, &[(usize::from(i), 1.0 + f32::from(i), 2.0)])).collect();
+        let recs: Vec<Vec<u8>> =
+            (1..=5u8).map(|i| record(i, 20, &[(usize::from(i), 1.0 + f32::from(i), 2.0)])).collect();
         let base = 0x7_0000_0000usize;
         let at = 0x3008;
         let buf = buffer(0x8000 + 5 * SETTINGS_SIZE, at, &recs);
@@ -1447,8 +1852,11 @@ mod tests {
         let buf1 = buffer(0x4000, 0x1000, &recs[..1]);
         assert!(scan_buffer(&buf1, base).is_empty());
         let (found, candidates) = find_records(&buf1, base, usize::MAX);
-        assert!(found.contains(&(base + 0x1000)), "{found:x?}");
+        assert_eq!(found, vec![base + 0x1000]);
         assert!(candidates >= 1);
+        // The noise alone has no candidate at all.
+        let noise = buffer(0x4_0000, 0, &[]);
+        assert_eq!(find_records(&noise, base, usize::MAX), (vec![], 0));
         // Records off the 8-byte grid are not looked at.
         let buf4 = buffer(0x8000 + 5 * SETTINGS_SIZE, at + 4, &recs);
         assert!(scan_buffer(&buf4, base).is_empty());
@@ -1475,77 +1883,65 @@ mod tests {
     }
 
     #[test]
-    fn sirens_runs_group_consecutive_elements() {
+    fn sirens_runs_group_records_at_a_stride() {
         let s = SETTINGS_SIZE;
         let a = 0x10_0000usize;
         let b = 0x20_0000usize;
         let c = 0x30_0000usize;
-        let got = runs(&[a + 2 * s, a, a + s, b, b, c + s, c + 3 * s]);
+        let got = runs(&[a + 2 * s, a, a + s, b, b, c + s, c + 3 * s], s);
         assert_eq!(got, vec![(a, 3), (b, 1), (c + s, 1), (c + 3 * s, 1)]);
-        assert!(runs(&[]).is_empty());
+        assert!(runs(&[], s).is_empty());
         // No overflow at the top of the address space.
-        assert_eq!(runs(&[usize::MAX - 4, usize::MAX]), vec![(usize::MAX - 4, 1), (usize::MAX, 1)]);
+        assert_eq!(runs(&[usize::MAX - 4, usize::MAX], s), vec![(usize::MAX - 4, 1), (usize::MAX, 1)]);
         // A record 8 bytes over does not break the run beside it.
-        assert_eq!(runs(&[a, a + 8, a + s]), vec![(a, 2), (a + 8, 1)]);
+        assert_eq!(runs(&[a, a + 8, a + s], s), vec![(a, 2), (a + 8, 1)]);
+        // Another stride.
+        assert_eq!(runs(&[a, a + 0x800, a + 0x1000, b], 0x800), vec![(a, 3), (b, 1)]);
     }
 
     #[test]
-    fn sirens_decide_one_array_copies_or_several() {
-        let one: Vec<u8> = [record(1, 20, &[(0, 2.0, 1.0)]), record(2, 20, &[(1, 3.0, 1.0)])].concat();
-        let mut copy = one.clone();
-        // Copies may differ in their name pointers only.
-        copy[NAME_OFF] = 0x40;
-        copy[NAME_OFF + 2] = 0x10;
-        let other: Vec<u8> = [record(5, 20, &[(0, 1.0, 1.0)]), record(6, 20, &[(0, 1.0, 1.0)])].concat();
-        let unlit: Vec<u8> = [record(8, 20, &[]), record(9, 20, &[])].concat();
-        let single = record(3, 20, &[(0, 2.0, 1.0)]);
-        // One array of one run.
-        let arr = |at: usize, run: &[u8]| vec![(at, run.to_vec())];
-        // Arrays as the scan builds them: (start, records) runs.
-        fn decide_owned(arrays: &[Vec<(usize, Vec<u8>)>]) -> Decision {
-            let borrowed: Vec<Array> = arrays.iter().map(|a| a.iter().map(|(s, r)| (*s, r.as_slice())).collect()).collect();
-            decide(&borrowed)
-        }
-        assert_eq!(decide_owned(&[]), Decision::Nothing);
-        assert_eq!(decide_owned(&[arr(0x1000, &unlit), arr(0x9000, &single)]), Decision::Nothing);
-        assert_eq!(decide_owned(&[arr(0x1000, &unlit), arr(0x9000, &one)]), Decision::Scale(vec![1]));
-        assert_eq!(
-            decide_owned(&[arr(0x1000, &one), arr(0x9000, &copy), arr(0x20000, &single)]),
-            Decision::Scale(vec![0, 1])
-        );
-        assert_eq!(
-            decide_owned(&[arr(0x1000, &one), arr(0x9000, &other), arr(0x20000, &copy)]),
-            Decision::Ambiguous(vec![vec![0, 2], vec![1]])
-        );
-        // Same records but a different intensity: different content.
-        let mut changed = one.clone();
-        put_f32(&mut changed, LIGHTS_OFF + INTENSITY, 2.5);
-        assert!(matches!(decide_owned(&[arr(0x1000, &one), arr(0x9000, &changed)]), Decision::Ambiguous(_)));
-        // An array split by a record that failed: one array of two runs; its
-        // copy matches only with the same gap.
-        let split = vec![(0x1000, one.clone()), (0x1000 + 3 * SETTINGS_SIZE, other.clone())];
-        let split_copy = vec![(0x50000, copy.clone()), (0x50000 + 3 * SETTINGS_SIZE, other.clone())];
-        let wider = vec![(0x90000, one.clone()), (0x90000 + 4 * SETTINGS_SIZE, other.clone())];
-        assert_eq!(decide_owned(&[split.clone(), split_copy]), Decision::Scale(vec![0, 1]));
-        assert!(matches!(decide_owned(&[split, wider]), Decision::Ambiguous(_)));
-        let d = describe(0x1000, &one);
-        assert!(d.starts_with("0x1000 x2 (lit records 2, lit lights 2"), "{d}");
-        assert!(d.contains("2 distinct ids [1, 2]"), "{d}");
+    fn sirens_distances_show_a_stride() {
+        let a = 0x10_0000usize;
+        // Records inside 0x700-byte elements, and two strays.
+        let mut addrs: Vec<usize> = (0..10).map(|i| a + i * 0x700).collect();
+        addrs.push(a + 0x80_0000);
+        addrs.push(a + 0x80_0000 + 0x8000);
+        let (top, total) = distances(&addrs, 8);
+        // The 0x8000 gap is counted, the 8 MiB one is too far apart.
+        assert_eq!(total, 10);
+        assert_eq!(top[0], (0x700, 9));
+        assert_eq!(other_stride(&top, total), Some(0x700));
+        // The record's own size is not "other".
+        let plain: Vec<usize> = (0..10).map(|i| a + i * SETTINGS_SIZE).collect();
+        let (top, total) = distances(&plain, 8);
+        assert_eq!(other_stride(&top, total), None);
+        // Scattered records: no stride.
+        let scattered = [a, a + 0x1230, a + 0x5000, a + 0x9a08, a + 0xf000];
+        let (top, total) = distances(&scattered, 8);
+        assert_eq!(other_stride(&top, total), None);
+        assert_eq!(distances(&[], 8), (vec![], 0));
+        // Smaller than a record: records cannot sit that close.
+        assert_eq!(other_stride(&[(0x100, 50)], 50), None);
     }
 
     #[test]
     fn sirens_overlapping_runs_keep_the_real_grid() {
-        let real: Vec<u8> = (0..3u8).map(|i| record(i, 20, &[(0, 2.0, 1.0)])).collect::<Vec<_>>().concat();
-        let shifted: Vec<u8> = (0..3u8).map(|i| record(i, 1, &[(0, 2.0, 1.0)])).collect::<Vec<_>>().concat();
-        let far: Vec<u8> = (0..2u8).map(|i| record(i, 1, &[(0, 2.0, 1.0)])).collect::<Vec<_>>().concat();
+        let real: Vec<u8> = (1..=3u8).map(|i| record(i, 20, &[(0, 2.0, 1.0)])).collect::<Vec<_>>().concat();
+        let shifted: Vec<u8> = (1..=3u8).map(|i| record(i, 1, &[(0, 2.0, 1.0)])).collect::<Vec<_>>().concat();
+        let far: Vec<u8> = (1..=2u8).map(|i| record(i, 1, &[(0, 2.0, 1.0)])).collect::<Vec<_>>().concat();
         let a = 0x10_0000usize;
+        let s = SETTINGS_SIZE;
         // The shifted reading starts before the real array and overlaps it.
-        let runs = [(a - 0x38, shifted.as_slice()), (a, real.as_slice()), (a + 0x10_0000, far.as_slice())];
-        assert_eq!(keep_best(&runs), vec![1, 2]);
+        let rs = [run(a - 0x38, s, &shifted), run(a, s, &real), run(a + 0x10_0000, s, &far)];
+        assert_eq!(keep_best(&rs), vec![1, 2]);
         // Runs that only touch both stay.
-        let touching = [(a, real.as_slice()), (a + real.len(), shifted.as_slice())];
+        let touching = [run(a, s, &real), run(a + real.len(), s, &shifted)];
         assert_eq!(keep_best(&touching), vec![0, 1]);
         assert!(keep_best(&[]).is_empty());
+        // A strided run covers from its first record to the end of its last.
+        let strided = run(a, 0x1000, &real);
+        assert_eq!(strided.end(), a + 0x2000 + s);
+        assert_eq!(strided.at(1), a + 0x1000);
     }
 
     #[test]
@@ -1554,22 +1950,78 @@ mod tests {
         let s = SETTINGS_SIZE;
         let a = 0x10_0000usize;
         let b = 0x40_0000usize;
-        let runs = [
-            (b, two.as_slice()),
+        let rs = [
+            run(b, s, &two),
             // Two records failed between these: one array.
-            (a + 4 * s, two.as_slice()),
-            (a, two.as_slice()),
+            run(a + 4 * s, s, &two),
+            run(a, s, &two),
             // Five records apart: another array.
-            (a + 11 * s, two.as_slice()),
+            run(a + 11 * s, s, &two),
             // Off the grid: another array.
-            (a + 13 * s + 8, two.as_slice()),
+            run(a + 13 * s + 8, s, &two),
+            // Another stride right after: another array.
+            run(a + 15 * s + 8, 0x1000, &two),
         ];
-        assert_eq!(join_arrays(&runs), vec![vec![2, 1], vec![3], vec![4], vec![0]]);
+        assert_eq!(join_arrays(&rs), vec![vec![2, 1], vec![3], vec![4], vec![5], vec![0]]);
         assert!(join_arrays(&[]).is_empty());
     }
 
     #[test]
-    fn sirens_scaling_is_idempotent_and_keyed_by_array_and_record() {
+    fn sirens_decide_one_array_copies_or_several() {
+        let s = SETTINGS_SIZE;
+        let one: Vec<u8> = [record(1, 20, &[(0, 2.0, 1.0)]), record(2, 20, &[(1, 3.0, 1.0)])].concat();
+        let mut copy = one.clone();
+        // Copies may differ in their name pointers only.
+        copy[NAME_OFF] = 0x40;
+        copy[NAME_OFF + 2] = 0x10;
+        let other: Vec<u8> = [record(5, 20, &[(0, 1.0, 1.0)]), record(6, 20, &[(0, 1.0, 1.0)])].concat();
+        let unlit: Vec<u8> = [record(8, 20, &[]), record(9, 20, &[])].concat();
+        let single = record(3, 20, &[(0, 2.0, 1.0)]);
+        let arr = |at: usize, records: &'static [u8]| vec![run(at, s, records)];
+        let leak = |v: &Vec<u8>| -> &'static [u8] { Box::leak(v.clone().into_boxed_slice()) };
+        let (one_, copy_, other_, unlit_, single_) = (leak(&one), leak(&copy), leak(&other), leak(&unlit), leak(&single));
+        assert_eq!(decide(&[]), Decision::Nothing);
+        assert_eq!(decide(&[arr(0x1000, unlit_), arr(0x9000, single_)]), Decision::Nothing);
+        assert_eq!(decide(&[arr(0x1000, unlit_), arr(0x9000, one_)]), Decision::Scale(vec![1]));
+        assert_eq!(
+            decide(&[arr(0x1000, one_), arr(0x9000, copy_), arr(0x20000, single_)]),
+            Decision::Scale(vec![0, 1])
+        );
+        assert_eq!(
+            decide(&[arr(0x1000, one_), arr(0x9000, other_), arr(0x20000, copy_)]),
+            Decision::Ambiguous(vec![vec![0, 2], vec![1]])
+        );
+        // Same records but a different intensity: different content.
+        let mut changed = one.clone();
+        put_f32(&mut changed, LIGHTS_OFF + INTENSITY, 2.5);
+        assert!(matches!(decide(&[arr(0x1000, one_), arr(0x9000, leak(&changed))]), Decision::Ambiguous(_)));
+        // The same records at another stride: another array.
+        assert!(matches!(decide(&[arr(0x1000, one_), vec![run(0x9000, 0x1000, copy_)]]), Decision::Ambiguous(_)));
+        // An array split by a record that failed: one array of two runs; its
+        // copy matches only with the same gap.
+        let split = vec![run(0x1000, s, one_), run(0x1000 + 3 * s, s, other_)];
+        let split_copy = vec![run(0x50000, s, copy_), run(0x50000 + 3 * s, s, other_)];
+        let wider = vec![run(0x90000, s, one_), run(0x90000 + 4 * s, s, other_)];
+        assert_eq!(decide(&[split.clone(), split_copy]), Decision::Scale(vec![0, 1]));
+        assert!(matches!(decide(&[split, wider]), Decision::Ambiguous(_)));
+        let d = describe(&run(0x1000, s, one_));
+        assert!(d.starts_with("0x1000 x2 stride 0x5e8 (lit records 2, lit lights 2"), "{d}");
+        assert!(d.contains("2 distinct ids [1, 2]"), "{d}");
+    }
+
+    #[test]
+    fn sirens_singles_need_many_distinct_ids() {
+        assert!(singles_verdict(&[]).unwrap_err().contains("no strong single"));
+        assert!(singles_verdict(&[1, 2, 3, 4, 5, 6, 7]).unwrap_err().contains("only 7 distinct ids"));
+        assert!(singles_verdict(&[1, 1, 2, 2, 3, 3, 4, 4, 5, 5]).unwrap_err().contains("only 5 distinct ids among 10"));
+        assert_eq!(singles_verdict(&[1, 2, 3, 4, 5, 6, 7, 8]), Ok(()));
+        assert_eq!(singles_verdict(&[1, 2, 3, 4, 5, 6, 7, 8, 8, 8]), Ok(()));
+        let many: Vec<u8> = (0..=MAX_SINGLES).map(|i| (i % 250) as u8 + 1).collect();
+        assert!(singles_verdict(&many).unwrap_err().contains("more than 1024"));
+    }
+
+    #[test]
+    fn sirens_scaling_is_idempotent_and_keyed_by_address_and_record() {
         let mut t = SideTable::default();
         let array = 0x5_0000_0000usize;
         let mut recs = vec![record(3, 20, &[(0, 2.0, 4.0)]), record(3, 20, &[(1, 1.0, 1.0)])];
@@ -1619,8 +2071,8 @@ mod tests {
     }
 
     #[test]
-    fn sirens_extend_grows_a_run_in_memory() {
-        let recs: Vec<Vec<u8>> = (0..6u8).map(|i| record(i, 20, &[(0, 2.0, 1.0)])).collect();
+    fn sirens_extend_and_snapshot_in_memory() {
+        let recs: Vec<Vec<u8>> = (1..=6u8).map(|i| record(i, 20, &[(0, 2.0, 1.0)])).collect();
         let mut words = vec![0u64; (8 * SETTINGS_SIZE) / 8];
         let bytes = unsafe { std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), 8 * SETTINGS_SIZE) };
         for (i, r) in recs.iter().enumerate() {
@@ -1629,6 +2081,11 @@ mod tests {
         let first = words.as_ptr() as usize + SETTINGS_SIZE;
         let mut rec = [0u8; SETTINGS_SIZE];
         // Found as records 2 and 3: grows to all six (zeros on either side end it).
-        assert_eq!(extend(first + 2 * SETTINGS_SIZE, 2, &mut rec), (first, 6));
+        assert_eq!(extend(first + 2 * SETTINGS_SIZE, 2, SETTINGS_SIZE, &mut rec), (first, 6));
+        let mut snap = vec![0u8; 3 * SETTINGS_SIZE];
+        assert!(snapshot(first, 2 * SETTINGS_SIZE, 3, &mut snap));
+        assert_eq!((snap[0], snap[SETTINGS_SIZE], snap[2 * SETTINGS_SIZE]), (1, 3, 5));
+        // The zeros after the last record do not validate.
+        assert!(!snapshot(first + 5 * SETTINGS_SIZE, SETTINGS_SIZE, 2, &mut snap));
     }
 }
