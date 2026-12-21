@@ -600,6 +600,15 @@ enum CopySlot {
     New,
 }
 
+/// Idle copies (no list or present holds them) of another shape than
+/// `fits` takes: what a change of the render size left behind. A copy
+/// becomes idle only after the last list naming it has run, and a fitting
+/// idle one is reused before any other, so without this the copies of the
+/// old size stayed in the pool for as long as frame generation ran.
+fn take_idle_unfit<T>(pool: &mut Vec<Arc<T>>, fits: impl Fn(&T) -> bool) -> smallvec::SmallVec<[Arc<T>; COPY_SLOTS]> {
+    pool.extract_if(.., |copies| Arc::strong_count(copies) == 1 && !fits(&**copies)).collect()
+}
+
 fn copy_slot<T>(pool: &[Arc<T>], fits: impl Fn(&T) -> bool) -> Option<CopySlot> {
     let mut idle = None;
     for (index, copies) in pool.iter().enumerate() {
@@ -722,12 +731,18 @@ fn input_copies(epoch: u64, depth: &ID3D12Resource, vectors: &ID3D12Resource) ->
         desc
     };
     let made_for = [like(depth_desc), like(vectors_desc)];
+    // Let go after the pool's lock (declared first, dropped last).
+    let stale;
     let mut pool = current_inputs(&COPIES, &INPUT_EPOCH, epoch)?;
     if !wants_inputs() {
         return None;
     }
     // Arm before allocation, including reuse and failed or stale recordings.
     TRIM.store(true, Release);
+    stale = take_idle_unfit(&mut pool, |copies| copies.made_for == made_for);
+    if !stale.is_empty() {
+        tracing::debug!(count = stale.len(), "frame generation: idle copies of another render size let go");
+    }
     let replace = match copy_slot(&pool, |copies| copies.made_for == made_for)? {
         CopySlot::Reuse(index) => return Some(pool[index].clone()),
         CopySlot::Replace(index) => Some(index),
@@ -3002,7 +3017,9 @@ pub(crate) fn report(frames: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_presents};
+    use super::{
+        Arc, AtomicBool, COPY_SLOTS, CopySlot, continuous_interval, copy_slot, dlss_status, recent_presents, take_idle_unfit,
+    };
 
     #[test]
     fn resize_requires_both_owners_before_any_commit() {
@@ -3471,6 +3488,24 @@ mod tests {
         in_flight.pop();
         assert_eq!(copy_slot(&pool, |&key| key == last), Some(CopySlot::Reuse(last)));
         assert_eq!(copy_slot(&pool, |&key| key == 0), Some(CopySlot::Replace(last)));
+    }
+
+    #[test]
+    fn idle_copies_of_an_old_render_size_are_let_go_and_held_ones_kept() {
+        // Shapes 0 and 1 (old and new render size); slots 1 and 3 are held.
+        let mut pool: Vec<_> = [0, 0, 1, 0, 1].into_iter().map(Arc::new).collect();
+        let held = [pool[1].clone(), pool[3].clone()];
+        let gone = take_idle_unfit(&mut pool, |&shape| shape == 1);
+        assert_eq!(gone.len(), 1);
+        assert_eq!(pool.iter().map(|c| **c).collect::<Vec<_>>(), [0, 1, 0, 1]);
+        // Once the lists that held the old ones have run, they go too.
+        drop(held);
+        let gone = take_idle_unfit(&mut pool, |&shape| shape == 1);
+        assert_eq!(gone.len(), 2);
+        assert_eq!(pool.iter().map(|c| **c).collect::<Vec<_>>(), [1, 1]);
+        assert!(take_idle_unfit(&mut pool, |&shape| shape == 1).is_empty());
+        // The freed slots are offered again.
+        assert_eq!(copy_slot(&pool, |&shape| shape == 1), Some(CopySlot::Reuse(0)));
     }
 
     #[test]
