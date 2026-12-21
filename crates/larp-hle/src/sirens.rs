@@ -1,6 +1,8 @@
 //! Emergency light bars light their surroundings more strongly
-//! (`LARP_SIREN_LIGHTS=<factor>`, 1.0 to 3.0), build 1.0.2.1 (`b99f876b`,
-//! RVAs from the preferred base `0x140000000`).
+//! (`LARP_SIREN_LIGHTS=<factor>`, 1.0 to 3.0) and further
+//! (`LARP_SIREN_RANGE=<factor>`, 1.0 to 4.0, by default the intensity
+//! factor), build 1.0.2.1 (`b99f876b`, RVAs from the preferred base
+//! `0x140000000`).
 //!
 //! The title's siren settings are carcols-style parsed metadata,
 //! `sirenSettings` of 0x5e8 bytes each (the parser structure at RVA
@@ -62,7 +64,11 @@
 //!    failed records.
 //! 4. Scaling: when the arrays with a lit light all hold the same records
 //!    (one array, or copies), their lit lights are scaled: `intensity` by
-//!    the factor, the corona intensity by its square root. Several different
+//!    the factor, the corona intensity by its square root, and each record
+//!    with a lit light has its `lightFalloffMax` (the distance its cast
+//!    lights reach) scaled by the range factor, to at most 1000; the falloff
+//!    exponent and the cone angles stay. Values are capped within what the
+//!    validation accepts, so a rescan finds scaled records. Several different
 //!    arrays: none is scaled, all are logged (`LARP_SIREN_LIGHTS_ALL_ARRAYS=1`
 //!    scales them all). No array at all but 8 or more strong single records
 //!    (a lit light) with distinct ids, at most 1024: records allocated one by
@@ -81,7 +87,8 @@
 //! Without `LARP_SIREN_LIGHTS` (unset or empty) the module is inert: nothing
 //! is scanned, nothing is logged, and `poll` returns after one atomic load.
 //! Any set value, `1` or `1.0` included, scans and reports; only a factor
-//! above 1.0 also writes. Nothing of the title is hooked.
+//! (intensity or range) above 1.0 also writes. `LARP_SIREN_RANGE=1` keeps
+//! the title's reach. Nothing of the title is hooked.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -140,6 +147,15 @@ const BPM: std::ops::RangeInclusive<u32> = 10..=3000;
 const HEAD_MULTIPLES: std::ops::RangeInclusive<u8> = 1..=16;
 const MAX_LIGHT_MULTIPLES: u8 = 16;
 const MAX_LIGHT_GROUP: u8 = 64;
+/// Upper bounds validation accepts (inclusive): scaled values are capped at
+/// or below them, so a rescan validates a scaled record as before.
+const MAX_FALLOFF: f32 = 1.0e4;
+const MAX_INTENSITY: f32 = 1.0e4;
+/// `lightFalloffMax` is never scaled past this (and never more than the
+/// range factor, at most `MAX_RANGE`, times the original).
+const FALLOFF_CAP: f32 = 1000.0;
+const MAX_FACTOR: f32 = 3.0;
+const MAX_RANGE: f32 = 4.0;
 
 /// Same pause/frontend globals `crate::vehicle` reads for "in play".
 const UI_FRONTEND_ACTIVE: usize = 0x0984_8c01;
@@ -196,8 +212,10 @@ const TITLE_TOP: usize = 1 << 40;
 static BASE: AtomicUsize = AtomicUsize::new(0);
 /// The title's image, `[BASE, BASE + IMAGE_LEN)`, is not scanned.
 static IMAGE_LEN: AtomicUsize = AtomicUsize::new(0);
-/// The factor as f32 bits; 1.0 writes nothing.
+/// The intensity factor as f32 bits; 1.0 writes no intensity.
 static FACTOR: AtomicU32 = AtomicU32::new(0x3f80_0000);
+/// The range (`lightFalloffMax`) factor as f32 bits; 1.0 keeps the reach.
+static RANGE: AtomicU32 = AtomicU32::new(0x3f80_0000);
 /// `LARP_SIREN_LIGHTS_ALL_ARRAYS`: several different arrays are all scaled.
 static ALL_ARRAYS: AtomicBool = AtomicBool::new(false);
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -221,8 +239,32 @@ fn parse_factor(raw: Option<&str>) -> Option<f32> {
     if !v.is_finite() {
         return None;
     }
-    let v = v.clamp(1.0, 3.0);
+    let v = v.clamp(1.0, MAX_FACTOR);
     (v > 1.0).then_some(v)
+}
+
+/// `LARP_SIREN_RANGE`: a number clamped to 1.0..=4.0; unset, empty or not a
+/// finite number gives `intensity` (the factor of `LARP_SIREN_LIGHTS`, 1.0
+/// when that writes nothing), so `LARP_SIREN_LIGHTS=2` doubles the reach too.
+fn parse_range(raw: Option<&str>, intensity: f32) -> f32 {
+    match raw.and_then(|r| r.trim().parse::<f32>().ok()).filter(|v| v.is_finite()) {
+        Some(v) => v.clamp(1.0, MAX_RANGE),
+        None => intensity,
+    }
+}
+
+/// What a scaling does: lit lights' `intensity` by `intensity` (the corona
+/// by its square root), the record's `lightFalloffMax` by `range`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Factors {
+    intensity: f32,
+    range: f32,
+}
+
+impl Factors {
+    fn writes(self) -> bool {
+        self.intensity > 1.0 || self.range > 1.0
+    }
 }
 
 /// Whether a variable asks for something at all: set and not empty (any
@@ -231,11 +273,14 @@ fn requested(raw: Option<&str>) -> bool {
     raw.is_some_and(|r| !r.trim().is_empty())
 }
 
-fn factor() -> f32 {
-    f32::from_bits(FACTOR.load(Ordering::Relaxed))
+fn factors() -> Factors {
+    Factors {
+        intensity: f32::from_bits(FACTOR.load(Ordering::Relaxed)),
+        range: f32::from_bits(RANGE.load(Ordering::Relaxed)),
+    }
 }
 
-/// Arms the scan (and, with `LARP_SIREN_LIGHTS` above 1.0, the scaling) on
+/// Arms the scan (and, with a factor above 1.0, the scaling) on
 /// build 1.0.2.1. Call before the title runs. Does nothing at all (no log
 /// line) while `LARP_SIREN_LIGHTS` is unset or empty.
 pub fn install_for(blake3_hex: &str, base: usize) {
@@ -243,15 +288,21 @@ pub fn install_for(blake3_hex: &str, base: usize) {
     if !requested(raw.as_deref()) {
         return;
     }
-    let factor = parse_factor(raw.as_deref());
+    let intensity = parse_factor(raw.as_deref()).unwrap_or(1.0);
+    let range_raw = std::env::var("LARP_SIREN_RANGE").ok();
+    let f = Factors { intensity, range: parse_range(range_raw.as_deref(), intensity) };
     if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
-        if factor.is_some() {
+        if f.writes() {
             tracing::warn!("siren lights: not for this build, LARP_SIREN_LIGHTS does nothing");
         }
         return;
     }
-    if factor.is_none() {
-        tracing::info!(value = raw.as_deref().unwrap_or(""), "siren lights: LARP_SIREN_LIGHTS is 1.0 or not a number, nothing is written");
+    if !f.writes() {
+        tracing::info!(
+            value = raw.as_deref().unwrap_or(""),
+            range = range_raw.as_deref().unwrap_or(""),
+            "siren lights: LARP_SIREN_LIGHTS (and LARP_SIREN_RANGE) 1.0 or not a number, nothing is written"
+        );
     }
     // SAFETY: the mapped image of build 1.0.2.1; a `.text` read of fixed length.
     let shape_ok = unsafe { bytes_at(base + SETTINGS_CTOR, SETTINGS_CTOR_BYTES.len()) == SETTINGS_CTOR_BYTES };
@@ -263,13 +314,13 @@ pub fn install_for(blake3_hex: &str, base: usize) {
     ALL_ARRAYS.store(all, Ordering::Relaxed);
     IMAGE_LEN.store(image_len(base), Ordering::Relaxed);
     LazyLock::force(&START);
-    if let Some(f) = factor {
-        FACTOR.store(f.to_bits(), Ordering::Relaxed);
-    }
+    FACTOR.store(f.intensity.to_bits(), Ordering::Relaxed);
+    RANGE.store(f.range.to_bits(), Ordering::Relaxed);
     BASE.store(base, Ordering::Release);
     tracing::info!(
-        factor = factor.unwrap_or(1.0),
-        writes = factor.is_some(),
+        factor = f.intensity,
+        range = f.range,
+        writes = f.writes(),
         all_arrays = all,
         "siren lights: memory scan armed (20 s, then 1, 3, 10, 20 and 40 min in the world until done, on a background thread)"
     );
@@ -351,7 +402,7 @@ pub fn poll() {
         ATTEMPT.store(attempt + 1, Ordering::Relaxed);
         let number = attempt + 1;
         let spawned = std::thread::Builder::new().name("larp-siren-scan".into()).spawn(move || {
-            let done = std::panic::catch_unwind(|| scan_attempt(base, number, factor())).unwrap_or(false);
+            let done = std::panic::catch_unwind(|| scan_attempt(base, number, factors())).unwrap_or(false);
             if done || number >= SCAN_AT_MS.len() {
                 DONE.store(true, Ordering::Relaxed);
             }
@@ -574,13 +625,13 @@ fn check_light(e: &[u8]) -> Result<(), &'static str> {
     if !motion_ok(&e[FLASHINESS..FLASHINESS + MOTION_SIZE]) {
         return Err("flashiness");
     }
-    if !sane(f32_at(e, CORONA_INTENSITY), 0.0, 1.0e4)
+    if !sane(f32_at(e, CORONA_INTENSITY), 0.0, MAX_INTENSITY)
         || !sane(f32_at(e, CORONA_SIZE), 0.0, 1.0e3)
         || !sane(f32_at(e, CORONA_PULL), -1.0e3, 1.0e3)
     {
         return Err("corona");
     }
-    if !sane(f32_at(e, INTENSITY), 0.0, 1.0e4) {
+    if !sane(f32_at(e, INTENSITY), 0.0, MAX_INTENSITY) {
         return Err("light intensity");
     }
     if e[LIGHT_GROUP] > MAX_LIGHT_GROUP {
@@ -611,7 +662,7 @@ fn check_settings(b: &[u8]) -> Result<(), &'static str> {
     if !positive(f32_at(b, TIME_MULTIPLIER), 100.0) {
         return Err("timeMultiplier");
     }
-    if !positive(f32_at(b, FALLOFF_MAX), 1.0e4) || !sane(f32_at(b, FALLOFF_EXPONENT), 0.0, 1.0e4) {
+    if !positive(f32_at(b, FALLOFF_MAX), MAX_FALLOFF) || !sane(f32_at(b, FALLOFF_EXPONENT), 0.0, 1.0e4) {
         return Err("falloff");
     }
     if !sane(f32_at(b, INNER_CONE), 0.0, 360.0) || !sane(f32_at(b, OUTER_CONE), 0.0, 360.0) {
@@ -948,6 +999,12 @@ fn stats<'a>(records: impl IntoIterator<Item = &'a [u8]>) -> Stats {
     s
 }
 
+/// `min..max` of these values for the log (`-` for none).
+fn min_max(values: impl IntoIterator<Item = f32>) -> String {
+    let (lo, hi) = values.into_iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    if lo > hi { "-".into() } else { format!("{lo:.1}..{hi:.1}") }
+}
+
 /// One run for the log.
 fn describe(run: &Run) -> String {
     let s = stats(run.all());
@@ -956,8 +1013,9 @@ fn describe(run: &Run) -> String {
     ids.sort_unstable();
     ids.dedup();
     let shown: Vec<u8> = ids.iter().copied().take(24).collect();
+    let falloff = min_max(run.all().map(|r| f32_at(r, FALLOFF_MAX)));
     format!(
-        "{:#x} x{} stride {:#x} (lit records {lit_records}, lit lights {}, intensity {:.3}..{:.3} mean {:.3}, corona {:.3}..{:.3}, {} distinct ids {shown:?})",
+        "{:#x} x{} stride {:#x} (lit records {lit_records}, lit lights {}, intensity {:.3}..{:.3} mean {:.3}, corona {:.3}..{:.3}, {} distinct ids {shown:?}, lightFalloffMax {falloff})",
         run.start,
         run.count(),
         run.stride,
@@ -975,13 +1033,18 @@ fn describe(run: &Run) -> String {
 enum Field {
     Intensity,
     Corona,
+    /// The record's `lightFalloffMax` (light index 0 in keys and writes).
+    FalloffMax,
 }
 
 impl Field {
-    fn offset(self) -> usize {
+    /// Where the field of light `light` lies in its record.
+    fn offset_in(self, light: usize) -> usize {
+        let entry = LIGHTS_OFF + light * LIGHT_SIZE;
         match self {
-            Field::Intensity => INTENSITY,
-            Field::Corona => CORONA_INTENSITY,
+            Field::Intensity => entry + INTENSITY,
+            Field::Corona => entry + CORONA_INTENSITY,
+            Field::FalloffMax => FALLOFF_MAX,
         }
     }
 }
@@ -998,8 +1061,9 @@ struct SideTable {
 impl SideTable {
     /// The value to write for `current` under `key`, or `None` to leave it:
     /// a value equal to what was written stays; anything else is a new
-    /// original, scaled by `factor` and remembered.
-    fn scale(&mut self, key: Key, current: f32, factor: f32) -> Option<f32> {
+    /// original, scaled by `factor` (to at most `cap`, never down) and
+    /// remembered.
+    fn scale(&mut self, key: Key, current: f32, factor: f32, cap: f32) -> Option<f32> {
         if factor <= 1.0 || !current.is_finite() {
             return None;
         }
@@ -1008,26 +1072,32 @@ impl SideTable {
         {
             return None;
         }
-        let new = current * factor;
+        let new = (current * factor).min(cap).max(current);
         self.seen.insert(key, (current.to_bits(), new.to_bits()));
         (new.to_bits() != current.to_bits()).then_some(new)
     }
 }
 
 /// The writes for record `index` (bytes `rec`) of the run at `array`:
-/// (light, field, value), lit lights in use only.
-fn plan_record(table: &mut SideTable, array: usize, index: usize, rec: &[u8], factor: f32) -> Vec<(usize, Field, f32)> {
-    let corona_factor = factor.sqrt();
+/// (light, field, value). Lit lights in use only; the record's
+/// `lightFalloffMax` only when it has one.
+fn plan_record(table: &mut SideTable, array: usize, index: usize, rec: &[u8], f: Factors) -> Vec<(usize, Field, f32)> {
+    let corona_factor = f.intensity.sqrt();
+    let key = |l: usize, field| (array, index as u32, l as u8, field);
     let mut out = Vec::new();
+    if lights(rec).any(|e| e[LIGHT_FLAG] == 1)
+        && let Some(v) = table.scale(key(0, Field::FalloffMax), f32_at(rec, FALLOFF_MAX), f.range, FALLOFF_CAP)
+    {
+        out.push((0, Field::FalloffMax, v));
+    }
     for (l, e) in lights(rec).enumerate() {
         if e[LIGHT_FLAG] != 1 {
             continue;
         }
-        let key = |f| (array, index as u32, l as u8, f);
-        if let Some(v) = table.scale(key(Field::Intensity), f32_at(e, INTENSITY), factor) {
+        if let Some(v) = table.scale(key(l, Field::Intensity), f32_at(e, INTENSITY), f.intensity, MAX_INTENSITY) {
             out.push((l, Field::Intensity, v));
         }
-        if let Some(v) = table.scale(key(Field::Corona), f32_at(e, CORONA_INTENSITY), corona_factor) {
+        if let Some(v) = table.scale(key(l, Field::Corona), f32_at(e, CORONA_INTENSITY), corona_factor, MAX_INTENSITY) {
             out.push((l, Field::Corona, v));
         }
     }
@@ -1274,11 +1344,14 @@ struct Applied {
     changed: usize,
     failed: usize,
     not_writable: usize,
+    /// `lightFalloffMax` written: before and after, per record.
+    falloff_before: Vec<f32>,
+    falloff_after: Vec<f32>,
 }
 
-/// Scales the lit lights of these runs, each record only if it is writable
-/// and still reads as its snapshot.
-fn apply(runs: &[Run], factor: f32) -> Applied {
+/// Scales the lit lights (and the reach) of these runs, each record only if
+/// it is writable and still reads as its snapshot.
+fn apply(runs: &[Run], f: Factors) -> Applied {
     let mut table = TABLE.lock().unwrap_or_else(|e| e.into_inner());
     let mut done = Applied::default();
     let mut now = [0u8; SETTINGS_SIZE];
@@ -1296,19 +1369,23 @@ fn apply(runs: &[Run], factor: f32) -> Applied {
                 continue;
             }
             verified = true;
-            let writes = plan_record(&mut table, run.start, i, rec, factor);
+            let writes = plan_record(&mut table, run.start, i, rec, f);
             if writes.is_empty() {
                 continue;
             }
             done.records += 1;
             for (l, field, v) in writes {
-                if !write_f32(at + LIGHTS_OFF + l * LIGHT_SIZE + field.offset(), v) {
+                if !write_f32(at + field.offset_in(l), v) {
                     done.failed += 1;
                     continue;
                 }
                 match field {
                     Field::Intensity => done.lights += 1,
                     Field::Corona => done.coronas += 1,
+                    Field::FalloffMax => {
+                        done.falloff_before.push(f32_at(rec, FALLOFF_MAX));
+                        done.falloff_after.push(v);
+                    }
                 }
             }
         }
@@ -1331,26 +1408,31 @@ struct Found {
 
 /// Scales `runs` (or says that factor 1.0 writes nothing) and logs it:
 /// `true` when done (something scaled, or nothing left to scale).
-fn scale_and_log(number: usize, what: &str, runs: &[Run], factor: f32) -> bool {
-    if factor <= 1.0 {
-        tracing::info!(scan = number, "siren lights: found {what}, LARP_SIREN_LIGHTS is 1.0 so nothing is scaled");
+fn scale_and_log(number: usize, what: &str, runs: &[Run], f: Factors) -> bool {
+    if !f.writes() {
+        tracing::info!(scan = number, "siren lights: found {what}, LARP_SIREN_LIGHTS and LARP_SIREN_RANGE are 1.0 so nothing is scaled");
         return true;
     }
-    let done = apply(runs, factor);
+    let done = apply(runs, f);
+    let (before, after) = (min_max(done.falloff_before.iter().copied()), min_max(done.falloff_after.iter().copied()));
     tracing::info!(
         scan = number,
         runs = done.runs,
         records = done.records,
         entries = done.lights,
         coronas = done.coronas,
-        factor,
-        corona_factor = factor.sqrt(),
+        falloffs = done.falloff_after.len(),
+        factor = f.intensity,
+        corona_factor = f.intensity.sqrt(),
+        range = f.range,
         changed = done.changed,
         failed = done.failed,
         not_writable = done.not_writable,
-        "siren lights: scaled {} records ({} lit entries) by {factor}: {what}",
+        "siren lights: scaled {} records ({} lit entries) by {}, reach by {} (lightFalloffMax {before} -> {after}): {what}",
         done.records,
-        done.lights
+        done.lights,
+        f.intensity,
+        f.range
     );
     tracing::info!(
         "siren lights: vehicles hold only a siren settings id, so they should read these records live; if the title copies them per vehicle at spawn, only vehicles created from now on change"
@@ -1361,7 +1443,7 @@ fn scale_and_log(number: usize, what: &str, runs: &[Run], factor: f32) -> bool {
 
 /// One scan (on its own thread): `true` when done (scaled, or nothing to
 /// write at factor 1.0), so no further scan runs.
-fn scan_attempt(base: usize, number: usize, factor: f32) -> bool {
+fn scan_attempt(base: usize, number: usize, factor: Factors) -> bool {
     use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_LOWEST};
     const MIB: u64 = 1 << 20;
     // SAFETY: this thread's own pseudo handle.
@@ -1651,6 +1733,22 @@ mod tests {
         assert_eq!(parse_factor(Some(" 2 ")), Some(2.0));
         assert_eq!(parse_factor(Some("9")), Some(3.0));
         assert_eq!(parse_factor(Some("inf")), None);
+    }
+
+    #[test]
+    fn sirens_range_defaults_to_the_intensity_factor_and_clamps() {
+        assert_eq!(parse_range(None, 2.0), 2.0);
+        assert_eq!(parse_range(Some(""), 2.0), 2.0);
+        assert_eq!(parse_range(Some("abc"), 2.5), 2.5);
+        assert_eq!(parse_range(Some("inf"), 2.0), 2.0);
+        assert_eq!(parse_range(None, 1.0), 1.0);
+        assert_eq!(parse_range(Some("1"), 3.0), 1.0);
+        assert_eq!(parse_range(Some("0.5"), 3.0), 1.0);
+        assert_eq!(parse_range(Some(" 3 "), 1.0), 3.0);
+        assert_eq!(parse_range(Some("9"), 2.0), MAX_RANGE);
+        assert!(!Factors { intensity: 1.0, range: 1.0 }.writes());
+        assert!(Factors { intensity: 1.0, range: 2.0 }.writes());
+        assert!(Factors { intensity: 2.0, range: 1.0 }.writes());
     }
 
     #[test]
@@ -2022,20 +2120,23 @@ mod tests {
 
     #[test]
     fn sirens_scaling_is_idempotent_and_keyed_by_address_and_record() {
+        let intensity = |i: f32| Factors { intensity: i, range: 1.0 };
         let mut t = SideTable::default();
         let array = 0x5_0000_0000usize;
         let mut recs = vec![record(3, 20, &[(0, 2.0, 4.0)]), record(3, 20, &[(1, 1.0, 1.0)])];
         let mut writes = Vec::new();
         for (i, r) in recs.iter().enumerate() {
-            writes.push(plan_record(&mut t, array, i, r, 2.25));
+            writes.push(plan_record(&mut t, array, i, r, intensity(2.25)));
         }
-        // Only lit lights: one light and one corona per record; corona by sqrt(factor).
+        // Only lit lights: one light and one corona per record; corona by
+        // sqrt(factor); range 1 leaves lightFalloffMax.
         assert_eq!(writes.iter().map(Vec::len).sum::<usize>(), 4);
         for (r, w) in recs.iter_mut().zip(&writes) {
             for &(l, f, v) in w {
-                put_f32(r, LIGHTS_OFF + l * LIGHT_SIZE + f.offset(), v);
+                put_f32(r, f.offset_in(l), v);
             }
         }
+        assert_eq!(f32_at(&recs[0], FALLOFF_MAX), 50.0);
         let e0 = LIGHTS_OFF;
         assert_eq!(f32_at(&recs[0], e0 + INTENSITY), 4.5);
         assert_eq!(f32_at(&recs[0], e0 + CORONA_INTENSITY), 6.0);
@@ -2043,20 +2144,75 @@ mod tests {
         assert_eq!(f32_at(&recs[0], LIGHTS_OFF + 2 * LIGHT_SIZE + INTENSITY), 0.5);
         // A rescan of the same array changes nothing, and the originals are kept.
         for (i, r) in recs.iter().enumerate() {
-            assert!(plan_record(&mut t, array, i, r, 2.25).is_empty());
+            assert!(plan_record(&mut t, array, i, r, intensity(2.25)).is_empty());
         }
         assert_eq!(t.seen[&(array, 0, 0, Field::Intensity)], (2.0f32.to_bits(), 4.5f32.to_bits()));
         // The same records at another address are another array (a copy).
-        assert_eq!(plan_record(&mut t, array + 0x10_0000, 0, &record(3, 20, &[(0, 2.0, 4.0)]), 2.25).len(), 2);
+        assert_eq!(plan_record(&mut t, array + 0x10_0000, 0, &record(3, 20, &[(0, 2.0, 4.0)]), intensity(2.25)).len(), 2);
         // A reload puts original values back: scaled once more, not compounded.
         let reloaded = record(3, 20, &[(0, 2.0, 4.0)]);
-        let w = plan_record(&mut t, array, 0, &reloaded, 2.25);
+        let w = plan_record(&mut t, array, 0, &reloaded, intensity(2.25));
         assert_eq!(w, vec![(0, Field::Intensity, 4.5), (0, Field::Corona, 6.0)]);
         // Factor 1 writes nothing.
         let mut t1 = SideTable::default();
-        assert!(plan_record(&mut t1, array, 0, &record(1, 20, &[(0, 2.0, 1.0)]), 1.0).is_empty());
-        // A lit light past the count is not written.
-        assert!(plan_record(&mut t1, array, 0, &record(1, 2, &[(4, 2.0, 1.0)]), 2.0).is_empty());
+        assert!(plan_record(&mut t1, array, 0, &record(1, 20, &[(0, 2.0, 1.0)]), intensity(1.0)).is_empty());
+        // A lit light past the count is not written (nor, with no lit light
+        // in use, the record's reach).
+        let both = Factors { intensity: 2.0, range: 2.0 };
+        assert!(plan_record(&mut t1, array, 0, &record(1, 2, &[(4, 2.0, 1.0)]), both).is_empty());
+    }
+
+    #[test]
+    fn sirens_range_scales_the_falloff_once_and_capped() {
+        let array = 0x5_0000_0000usize;
+        fn apply_to(r: &mut [u8], w: &[(usize, Field, f32)]) {
+            for &(l, f, v) in w {
+                put_f32(r, f.offset_in(l), v);
+            }
+        }
+        // Range only: lightFalloffMax 50 -> 125, intensities and the
+        // exponent and cones untouched.
+        let mut t = SideTable::default();
+        let range = Factors { intensity: 1.0, range: 2.5 };
+        let mut r = record(3, 20, &[(0, 2.0, 4.0)]);
+        let w = plan_record(&mut t, array, 0, &r, range);
+        assert_eq!(w, vec![(0, Field::FalloffMax, 125.0)]);
+        apply_to(&mut r, &w);
+        assert_eq!(f32_at(&r, FALLOFF_MAX), 125.0);
+        assert_eq!(f32_at(&r, FALLOFF_EXPONENT), 8.0);
+        assert_eq!((f32_at(&r, INNER_CONE), f32_at(&r, OUTER_CONE)), (30.0, 60.0));
+        assert_eq!(f32_at(&r, LIGHTS_OFF + INTENSITY), 2.0);
+        // The scaled record still validates, and a rescan writes nothing.
+        assert_eq!(check_settings(&r), Ok(()));
+        assert!(plan_record(&mut t, array, 0, &r, range).is_empty());
+        assert_eq!(t.seen[&(array, 0, 0, Field::FalloffMax)], (50.0f32.to_bits(), 125.0f32.to_bits()));
+        // A reload (the original back) is scaled from the original again.
+        assert_eq!(plan_record(&mut t, array, 0, &record(3, 20, &[(0, 2.0, 4.0)]), range), w);
+        // Both factors: the falloff first, then the light and its corona.
+        let mut t2 = SideTable::default();
+        let both = Factors { intensity: 2.25, range: 2.0 };
+        let w = plan_record(&mut t2, array, 0, &record(3, 20, &[(0, 2.0, 4.0)]), both);
+        assert_eq!(w, vec![(0, Field::FalloffMax, 100.0), (0, Field::Intensity, 4.5), (0, Field::Corona, 6.0)]);
+        // Capped at FALLOFF_CAP, and never lowered: 400 x4 -> 1000; 2000 stays.
+        let mut t3 = SideTable::default();
+        let far = Factors { intensity: 1.0, range: MAX_RANGE };
+        let mut big = record(4, 20, &[(0, 2.0, 4.0)]);
+        put_f32(&mut big, FALLOFF_MAX, 400.0);
+        let w = plan_record(&mut t3, array, 0, &big, far);
+        assert_eq!(w, vec![(0, Field::FalloffMax, FALLOFF_CAP)]);
+        apply_to(&mut big, &w);
+        assert_eq!(check_settings(&big), Ok(()));
+        assert!(plan_record(&mut t3, array, 0, &big, far).is_empty());
+        put_f32(&mut big, FALLOFF_MAX, 2000.0);
+        assert!(plan_record(&mut t3, array, 1, &big, far).is_empty());
+        assert_eq!(f32_at(&big, FALLOFF_MAX), 2000.0);
+        // The cap lies within what validation accepts.
+        assert!(FALLOFF_CAP <= MAX_FALLOFF);
+        // The field sits in the record, not in a light.
+        assert_eq!(Field::FalloffMax.offset_in(7), FALLOFF_MAX);
+        assert_eq!(Field::Intensity.offset_in(1), LIGHTS_OFF + LIGHT_SIZE + INTENSITY);
+        assert_eq!(min_max([50.0, 125.0, 80.0]), "50.0..125.0");
+        assert_eq!(min_max(std::iter::empty::<f32>()), "-");
     }
 
     #[test]
