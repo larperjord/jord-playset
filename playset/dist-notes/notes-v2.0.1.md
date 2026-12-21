@@ -20,7 +20,8 @@ hardware, change the rows the README lists under "Change the defaults".
   `LARP_FIRST_PERSON_VEHICLES`. The starting settings have first person off, third person in vehicles and a
   field of view of 94.
 - **Cutscenes keep the game's own view** while first person is on: the view is handed back while another
-  camera films and taken again once gameplay is back. New in this build and not yet checked in game.
+  camera films and taken again once gameplay is back. Checked in an unattended run only (handed back when another
+  camera took over, taken again in gameplay); I haven't watched a real cutscene with it yet.
 - **The rain fix is on by default.** This is VODKA's own rain fix (by kGierek, Enlil and KetcappDev, as its
   source file says); the playset only switches it on in the starting settings. Missions and cutscenes keep their
   own rain.
@@ -68,4 +69,5 @@ on. The first start may take a little longer than usual while the warm-start lis
 Needs a processor with AVX2 (x86-64-v3), as VODKA's own builds do.
 
 ## SHA-256
-    (filled in from dist\playset\SHA256SUMS-v2.0.1.txt after the build)
+    CC4A49507D4E93008E4DE0B803CAEF29327A01EB1A4355F0F525B0613238D201  jords-playset-v2.0.1-windows-amd.zip
+    13C976A91BECFE6EC364B75FB54E96F479EB8B6DAC8FA7928F337C6288AF6E72  vodka.exe (inside the zip)
