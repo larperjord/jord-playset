@@ -16,6 +16,12 @@ param(
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $repo = (Get-Item -LiteralPath (Split-Path -Parent $PSScriptRoot)).FullName
+# larp-core's crate folder ends up inside vodka.exe (see the check after the build), so the build folder has to be
+# a plain one at a drive's root (a junction there to the real folder does), and the script has to be started by that
+# path: started through the real folder's path, that path is what the program would name.
+if ($repo -notmatch '^[A-Za-z]:\\[A-Za-z0-9._-]+$') {
+    throw "build from a plain folder at a drive root (for example a junction C:\playset-build), and start this script by that path; this run sees $repo"
+}
 Set-Location -LiteralPath $repo
 
 function New-Zip([string]$From, [string]$Zip) {
