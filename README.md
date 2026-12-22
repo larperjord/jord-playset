@@ -50,7 +50,11 @@ an **AMD Radeon RX 9070 XT (16 GB) at 2560x1440**. On other hardware, change the
 | Memory the system moved off the card | When the card goes past its budget, memory Windows moves from the card to the PC's memory is counted as the card's own, so the layer trims instead of filling the room that seems free. | own | `LARP_DEMOTION_PRESSURE` (on; `0` off) |
 | First person on foot, third person in vehicles | VODKA's first-person view (F7) can hand over to the game's own third-person camera in any vehicle seat and come back on foot (F10, Camera, "First-person view in vehicles"; needs mouse and keyboard support, which is on by default). Cutscenes keep the game's own view (new in 2.0.1, not yet checked in game). | own | F10, `LARP_FIRST_PERSON_VEHICLES` |
 | Rain fix on by default | VODKA's own rain fix (missing free-roam rain brought back), switched on in the starting settings. Missions and cutscenes keep their own rain. | kGierek, Enlil, KetcappDev (in VODKA) | F10 (Effects, "Rain fix") |
-| Siren light strength | **Experimental, no effect yet.** Scales emergency-vehicle siren lights. The game's siren settings haven't been found in memory yet, so it only logs `siren lights:` lines; it writes only after the data passes its checks. Without the variable the code does nothing at all. | own | `LARP_SIREN_LIGHTS` (playset: `2`) |
+| Siren brightness and reach | Two F10 rows (Graphics, Effects) scale how strongly and how far police light bars light their surroundings, 1x to 4x, live. The values reach the game's lights; how much of it you see is not measured yet, and I could hardly tell in play so far. Game build 1.0.2.1 only. The hook point was found through the source comments of [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12) (MIT). | own | F10, `LARP_SIREN_LIGHTS` (playset: `2`), `LARP_SIREN_RANGE` |
+| Time of day | An F10 row (Graphics, Effects) moves the game's clock on to a chosen hour, once, when you change it in play. Saving keeps the new time. Game build 1.0.2.1 only. | own | F10 |
+| First person from a DualSense | The mute button switches first person, as F7 does. The game never uses that button. | own | always |
+| First-person crosshair | A crosshair drawn by the layer in first person: off, while aiming, or always. | own | F10 (Display, Camera) |
+| Render targets kept on the card | The textures the card draws into get a higher residency priority, so that Windows should move streamed textures to the PC's memory first when the card is full. | own | `LARP_RESIDENCY_TARGETS` (on; `0` off) |
 | Night window flicker on AMD | A barrier before the distant window lights' indirect draws, against windows that flash or stick white at night. Checked at night on my RX 9070 XT (2026-12-21): the flicker is gone. | BUZZARDGTA ([VODKA PR #4360](https://github.com/skuza-oss/vodka/pull/4360), open upstream when this was written) | `LARP_WINDOW_FENCE` (on; `0` off) |
 
 ## Requirements
@@ -96,7 +100,7 @@ Rows you'll most likely want to change on other hardware:
 | Row | Playset | Change it to |
 |---|---|---|
 | `LARP_RESOLUTION` | `2560x1440` | Your screen's size (the list is in `playset.env`). VODKA takes the output size only from this. |
-| `PLAYSET_CARD_BUDGET_MB` | `13400` | About 1 GB under your card's budget (F9 overlay, VRAM row). Empty: the system's budget. Tuned for a 16 GB card reporting about 14.1 GB; it only acts when it's lower than the system's budget. Passed to `vodka.exe` as `--card-budget`. |
+| `PLAYSET_CARD_BUDGET_MB` | `12800` | 1 to 1.5 GB under your card's budget (F9 overlay, VRAM row). Empty: the system's budget. Tuned for a 16 GB card reporting about 14.1 GB; it only acts when it's lower than the system's budget. Passed to `vodka.exe` as `--card-budget`. |
 | Frame generation | 2x, FSR | F10. Off if your card has no FSR frame generation or you prefer the lower latency. Without an AMD card, also put `LARP_FSR_FG_PROXY=` in `user.env`. |
 | Frame-rate cap | 240 | F10 (30, 40, 60, 120, 240). |
 
@@ -105,7 +109,7 @@ All defaults:
 | Switch | Playset | What it does |
 |---|---|---|
 | `LARP_RESOLUTION` | `2560x1440` | Output size. |
-| `PLAYSET_CARD_BUDGET_MB` | `13400` | Card memory budget (`--card-budget`), against the video memory build-up below. |
+| `PLAYSET_CARD_BUDGET_MB` | `12800` | Card memory budget (`--card-budget`), against the video memory build-up below. |
 | `LARP_COPY_SLAB_BUDGET` | `1` | Copy slabs only grow while the card has room under the budget (VODKA's own switch, off upstream). |
 | `LARP_GEOMETRY_WHOLE` | `0` | Streamed geometry stays tile-mapped on every card. |
 | `LARP_ASYNC_COMPUTE` | `0` | Async compute off: it was faster on my RX 9070 XT in the 1.x builds (VODKA has it on). |
@@ -118,20 +122,20 @@ All defaults:
 | `LARP_DS_TOUCHPAD` | `map` | DualSense touchpad pans and zooms the map only. |
 | `LARP_NO_MODS` | `1` | Native mods are not loaded. |
 | `LARP_D3D12_DRED` | `1` | A GPU crash's log names where the card stopped. Costs a little speed; any value turns it on, so remove it with `LARP_D3D12_DRED=`. |
-| `LARP_SIREN_LIGHTS` | `2` | Experimental: siren lights twice as strong (their glare by less). Changes nothing yet, see above. `LARP_SIREN_LIGHTS=` switches it and its probe off. |
+| `LARP_SIREN_LIGHTS` | `2` | What "default" stands for in F10's two siren rows. The starting settings set both rows to 4x. |
 
 Off unless you set it: `LARP_FIRST_PERSON_TRACE=1` logs each first-person camera decision (for reporting a scene
 that shows the wrong view).
 
 Starting F10 settings (new installs only): FSR upscaling at native, sharpening 0.4, FSR frame generation 2x,
-240 fps cap, motion blur and vignette off, HDR peak 500 nits and HDR brightness 50 (set these two for your own
-screen), rain fix on, first person off (F7 turns it on) with third person in vehicles and a field of view of 94,
+240 fps cap, motion blur on, vignette off, HDR peak 500 nits, HDR brightness 55 and black level 55 (set these three
+for your own screen), rain fix on, performance alerts off, siren brightness and reach 4x, first person off (F7 turns it on) with third person in vehicles and a field of view of 94,
 volumetrics ultra, imposters high, distant texture distance 4, texture upgrades a frame 40, texture level bias
 -0.5, minimap zoom 2x / 3x expanded.
 
 Starting bindings (new installs only, `playset\playset-bindings.ini`): VODKA's default keys with the vehicle
 camera's auto-center on `on` (the camera follows the car as on the console) in place of `auto`. F8 cycles it.
-Other keys: F7 first person, F9 overlay, F10 menu, F12 free video memory.
+Other keys: F7 (or the DualSense's mute button) first person, F9 overlay, F10 menu (Create + Options on a DualSense), F12 free video memory.
 
 ## Known problems
 
@@ -139,13 +143,15 @@ Other keys: F7 first person, F9 overlay, F10 menu, F12 free video memory.
   (changing the upscaler mode, switching motion blur, or any F10 row that says the title makes its renderer's
   resources again), the frame rate can drop to about half (about 20 fps from about 40 on my RX 9070 XT at
   1440p native with frame generation) and stay there until a restart. Change those rows before you start
-  playing, or restart after changing them. F12 doesn't bring the frame rate back in this state, so the cause
-  isn't settled and may not be memory.
+  playing, or restart after changing them. F12 doesn't bring the frame rate back in this state.
+- **The same can happen when the card fills up.** On 2026-12-22 the frame rate went from about 40-50 to 22 fps in the
+  same second video memory passed the 13400 MB budget, and stayed there after the memory was freed. The cause isn't
+  proven. 2.0.2 lowers the budget to 12800 MB and keeps render targets on the card first; whether that is enough
+  needs more long sessions. A restart clears it.
 - **Video memory build-up:** video memory still climbs over a session (upstream
   [VODKA issue #4053](https://github.com/skuza-oss/vodka/issues/4053)). The card budget and copy slab rows
   above delay it; F12 helped once when the card had just gone past its budget.
 - One AMD driver hang was seen in testing.
-- The siren light switch is experimental and does nothing yet.
 - First person: locked dialogue scenes that aren't real cutscenes still show first person. Being worked on.
 
 Release notes for each version: [releases](https://github.com/larperjord/jord-playset/releases).
