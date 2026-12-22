@@ -1,7 +1,12 @@
 **Base: VODKA [v0.8.1](https://github.com/skuza-oss/vodka/releases/tag/v0.8.1)** (by skuza, commit `da4549a`)
 
 **2.0.2 is the build I'm playing now, with my current settings as the defaults**, for an RX 9070 XT (16 GB) at
-2560x1440. On other hardware, change the rows the README lists under "Change the defaults".
+2560x1440. I go for visual fidelity at a stable, playable frame rate: native resolution, no upscaling (FSR only does
+the anti-aliasing), with 2x frame generation. On other hardware, change the rows the README lists under "Change the defaults".
+
+**Any fps number of mine counts real, rendered frames only**, at native resolution with 2x frame generation on.
+Generated frames are not counted, so about twice as many reach the screen. With frame generation off, the same scene
+may run a few fps higher, because generating frames costs some GPU time.
 
 ## What's new
 - **First person from the controller.** The DualSense's mute button switches first person, as F7 does.
@@ -45,5 +50,5 @@ starting settings only apply to new installs. The shader cache is kept.
 Needs a processor with AVX2 (x86-64-v3), as VODKA's own builds do.
 
 ## SHA-256
-    @ZIP@  jords-playset-v2.0.2-windows-amd.zip
-    @EXE@  vodka.exe (inside the zip)
+    B4BD7E5E88257A452DD7DEC56EAEC6ABB1D4660FF5AA50B59C2253DD0EC68FE8  jords-playset-v2.0.2-windows-amd.zip
+    38595788A6EE2D8D8AE293957E9433CB0C4D7ACEE90AF6E70E43069FDB64BBD4  vodka.exe (inside the zip)

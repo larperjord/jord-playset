@@ -15,10 +15,15 @@ VODKA's own builds, go to [skuza-oss/vodka](https://github.com/skuza-oss/vodka/r
 
 ## What this is
 
-**My personal playset, focused on gameplay.** I play story mode with FSR at native resolution and 2x frame
-generation on AMD's own frame-generation swap chain. The defaults in this package are my own play settings for
-an **AMD Radeon RX 9070 XT (16 GB) at 2560x1440**. On other hardware, change the rows listed under
+**My personal playset for playing story mode: visual fidelity first, at a stable, playable frame rate.** The game
+renders at **native resolution, with no upscaling**. FSR only does the anti-aliasing at full resolution (F10 calls
+that mode "Native"), and 2x frame generation runs on AMD's own frame-generation swap chain. The defaults in this
+package are my own play settings for an **AMD Radeon RX 9070 XT (16 GB) at 2560x1440**. On other hardware, change the rows listed under
 [Change the defaults](#change-the-defaults).
+
+**About the fps numbers on this page:** they are real, rendered frames at native resolution. Generated frames are never
+counted. Unless it says otherwise, 2x frame generation was on while I measured, so about twice as many frames reach the
+screen. Frame generation itself costs some GPU time, so with it off the same scene may run a few fps higher.
 
 > Made for **AMD Radeon** on Windows and only tested on an RX 9070 XT. VODKA itself calls its Radeon support
 > experimental. It may run on other cards, but the defaults are chosen for AMD.
@@ -27,7 +32,7 @@ an **AMD Radeon RX 9070 XT (16 GB) at 2560x1440**. On other hardware, change the
 
 - **The base moved from LarpCity v1.3.1 to VODKA 0.8.1.** VODKA already has much of what the 1.x line added by
   hand (its shader optimiser, compute shader replacements and more).
-- **Faster in my test:** on an RX 9070 XT at 1440p, native FSR, frame generation off, in one benchmark scene,
+- **Faster in my test:** on an RX 9070 XT at native 1440p, frame generation off, in one benchmark scene,
   this build ran at 45.9 fps and the 1.0.4 build at 39.8 fps (one run each, so about 15%).
 - **Glass and window reflections** that are missing in the 1.0.4 build are there.
 - **A different package:** a complete portable folder with `vodka.exe` instead of files laid over a LarpCity
@@ -115,7 +120,7 @@ All defaults:
 | `LARP_ASYNC_COMPUTE` | `0` | Async compute off: it was faster on my RX 9070 XT in the 1.x builds (VODKA has it on). |
 | `LARP_FSR_FG_PROXY` | `1` | FSR frame generation on AMD's frame-generation swap chain. |
 | `LARP_FSR_FG_VERSION` | `4.0.2` | FSR 4 frame generation (3.1 where 4 is refused). |
-| `LARP_MIP_BIAS` | `auto-soft` | Textures one step sharper under FSR upscaling (egemego). |
+| `LARP_MIP_BIAS` | `auto-soft` | Textures one step sharper while FSR is on (egemego). |
 | `LARP_ANISOTROPY` | `16` | 16x anisotropic filtering floor. |
 | `LARP_KILLS_GO_ON` | `all` | Tree outlines against the sky fixed on AMD (bobjoe400). Part of the shader cache. |
 | `LARP_HDR` | `1` | HDR10 output, SDR when Windows HDR is off. Locks F10's HDR row while set. |
@@ -127,7 +132,7 @@ All defaults:
 Off unless you set it: `LARP_FIRST_PERSON_TRACE=1` logs each first-person camera decision (for reporting a scene
 that shows the wrong view).
 
-Starting F10 settings (new installs only): FSR upscaling at native, sharpening 0.4, FSR frame generation 2x,
+Starting F10 settings (new installs only): native resolution with FSR anti-aliasing (no upscaling), sharpening 0.4, FSR frame generation 2x,
 240 fps cap, motion blur on, vignette off, HDR peak 500 nits, HDR brightness 55 and black level 55 (set these three
 for your own screen), rain fix on, performance alerts off, siren brightness and reach 4x, first person off (F7 turns it on) with third person in vehicles and a field of view of 94,
 volumetrics ultra, imposters high, distant texture distance 4, texture upgrades a frame 40, texture level bias
@@ -141,10 +146,10 @@ Other keys: F7 (or the DualSense's mute button) first person, F9 overlay, F10 me
 
 - **Half the frame rate after the renderer is remade:** after the game remakes its renderer during a session
   (changing the upscaler mode, switching motion blur, or any F10 row that says the title makes its renderer's
-  resources again), the frame rate can drop to about half (about 20 fps from about 40 on my RX 9070 XT at
-  1440p native with frame generation) and stay there until a restart. Change those rows before you start
+  resources again), the frame rate can drop to about half (about 20 rendered fps from about 40 on my RX 9070 XT
+  at native 1440p with frame generation on) and stay there until a restart. Change those rows before you start
   playing, or restart after changing them. F12 doesn't bring the frame rate back in this state.
-- **The same can happen when the card fills up.** On 2026-12-22 the frame rate went from about 40-50 to 22 fps in the
+- **The same can happen when the card fills up.** On 2026-12-22 the frame rate went from about 40-50 to 22 rendered fps in the
   same second video memory passed the 13400 MB budget, and stayed there after the memory was freed. The cause isn't
   proven. 2.0.2 lowers the budget to 12800 MB and keeps render targets on the card first; whether that is enough
   needs more long sessions. A restart clears it.
