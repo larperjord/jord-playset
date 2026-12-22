@@ -333,7 +333,6 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_RT_SLAB_HEAPS",
     // Siren light intensities in the title's parsed metadata (`larp_hle::sirens`): no pipeline.
     "LARP_SIREN_LIGHTS",
-    "LARP_SIREN_LIGHTS_ALL_ARRAYS",
     "LARP_SIREN_RANGE",
 ];
 /// Nor do those with these prefixes.
