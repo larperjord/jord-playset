@@ -21,8 +21,8 @@
 //! what `0x558dbb0` (a fade by distance and angle) returns right after, and
 //! writes it at its end: there that returned value is scaled.
 //!
-//! Only lights on the bones `siren1`..`siren20` and `siren_glass1`..
-//! `siren_glass20` are touched: headlights, indicators and the rest stay as
+//! Only lights on the bones `siren1`..`siren60` and `siren_glass1`..
+//! `siren_glass60` are touched (loaded police models use up to `siren37`): headlights, indicators and the rest stay as
 //! they are. The bones seen are logged once each, so a light bar on other
 //! bones shows in the log.
 //!
@@ -62,6 +62,11 @@ const TYPE_SPOT: u32 = 2;
 
 const DEF_FLAGS: usize = 0xa0;
 const DEF_BONE: usize = 0x110;
+
+/// Highest numbered light bar bone looked for.
+const SIRENS: u32 = 60;
+/// The top byte of a definition's flags on every light bar light seen loaded.
+const FLAGS_EMERGENCY: u32 = 3;
 
 const MAX_FACTOR: f32 = 3.0;
 const MAX_RANGE: f32 = 4.0;
@@ -128,7 +133,7 @@ const fn joaat(name: &[u8]) -> u32 {
 
 /// The hashes of the light bar bones, sorted.
 fn siren_bones() -> Vec<u32> {
-    let mut v: Vec<u32> = (1..=20)
+    let mut v: Vec<u32> = (1..=SIRENS)
         .flat_map(|n| [format!("siren{n}"), format!("siren_glass{n}")])
         .map(|s| joaat(s.as_bytes()))
         .collect();
@@ -245,8 +250,13 @@ unsafe fn scale(light: usize, def: usize) -> bool {
         let brightness_at = (light + LIGHT_BRIGHTNESS) as *mut f32;
         let brightness = brightness_at.read_unaligned();
         let kind = ((light + LIGHT_TYPE) as *const u32).read_unaligned();
-        note(bone, ((def + DEF_FLAGS) as *const u32).read_unaligned(), kind, range, brightness);
-        if SIREN_BONES.binary_search(&bone).is_err() {
+        let siren = SIREN_BONES.binary_search(&bone).is_ok();
+        let flags = ((def + DEF_FLAGS) as *const u32).read_unaligned();
+        // Ordinary traffic would fill the list before a police car comes by.
+        if siren || flags >> 24 == FLAGS_EMERGENCY {
+            note(bone, flags, kind, range, brightness);
+        }
+        if !siren {
             return false;
         }
         SIREN_CALLS.fetch_add(1, Ordering::Relaxed);
@@ -298,7 +308,7 @@ fn bone_name(bone: u32) -> String {
     PLAIN
         .iter()
         .map(|s| s.to_string())
-        .chain((1..=20).flat_map(|n| [format!("siren{n}"), format!("siren_glass{n}")]))
+        .chain((1..=SIRENS).flat_map(|n| [format!("siren{n}"), format!("siren_glass{n}")]))
         .find(|s| joaat(s.as_bytes()) == bone)
         .unwrap_or_else(|| format!("{bone:#010x}"))
 }
@@ -327,7 +337,7 @@ pub fn poll() {
             range = f32::from_bits(s.range.load(Ordering::Relaxed)),
             brightness = f32::from_bits(s.brightness.load(Ordering::Relaxed)),
             siren_lights_made = SIREN_CALLS.load(Ordering::Relaxed),
-            "siren lights: vehicle light seen (values before scaling)"
+            "siren lights: emergency light seen (values before scaling)"
         );
     }
 }
@@ -342,7 +352,8 @@ mod tests {
         assert_eq!(joaat(b"siren1"), 0x438a_db35);
         assert_eq!(joaat(b"siren20"), 0xb461_58a7);
         let bones = siren_bones();
-        assert_eq!(bones.len(), 40);
+        assert_eq!(bones.len(), 2 * SIRENS as usize);
+        assert!(bones.binary_search(&0xfbd3_e8db).is_ok(), "siren33, seen on a loaded police model");
         assert!(bones.windows(2).all(|w| w[0] < w[1]));
         assert!(bones.binary_search(&joaat(b"headlight_l")).is_err());
         assert_eq!(bone_name(joaat(b"siren7")), "siren7");
