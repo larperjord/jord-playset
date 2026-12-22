@@ -334,6 +334,9 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::NeuralRendering
         | Target::NeuralRenderingScale
         | Target::RainFix
+        | Target::SirenBrightness
+        | Target::SirenRange
+        | Target::TimeOfDay
         | Target::StickSensitivity(_)
         | Target::StickCurve(_)
         | Target::PerfAlerts => None,
@@ -423,6 +426,9 @@ fn ours(def: &Setting, value: Option<f64>) {
         Target::HdrPaperWhite => larp_gpu::hdr::ask_paper_white(value.map(|v| v as f32)),
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
+        Target::SirenBrightness => crate::sirens::set_brightness(value.map(|v| v as f32)),
+        Target::SirenRange => crate::sirens::set_range(value.map(|v| v as f32)),
+        Target::TimeOfDay => crate::clock::set(value),
         Target::RainFix => RAIN_FIX.store(value.map_or(0, |v| if v == 0.0 { 1 } else { 2 }), Ordering::Relaxed),
         Target::PanelScale => panels::apply(def, value),
         Target::StickSensitivity(stick) => sticks::set_sensitivity(stick, value.unwrap_or(1.0)),
@@ -453,6 +459,8 @@ fn ours_status(def: &Setting) -> String {
             "Rain Fix unavailable. Requires the weather hook for build 1.0.2.1.".into()
         }
         Target::RainFix => String::new(),
+        Target::SirenBrightness | Target::SirenRange => crate::sirens::status(),
+        Target::TimeOfDay => crate::clock::status(),
         Target::Reflex => larp_gpu::reflex::status(),
         Target::FrameWarp | Target::FrameWarpReach => larp_gpu::framewarp::status(),
         Target::FrameGeneration => larp_gpu::dlssfg::status(),
@@ -923,6 +931,9 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::TrafficDensity
             | Target::PanelScale
             | Target::RainFix
+        | Target::SirenBrightness
+        | Target::SirenRange
+        | Target::TimeOfDay
             | Target::StickSensitivity(_)
             | Target::StickCurve(_)
             | Target::PerfAlerts => None,
@@ -972,6 +983,9 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::TrafficDensity
             | Target::PanelScale
             | Target::RainFix
+        | Target::SirenBrightness
+        | Target::SirenRange
+        | Target::TimeOfDay
             | Target::StickSensitivity(_)
             | Target::StickCurve(_)
             | Target::PerfAlerts => {}

@@ -604,6 +604,9 @@ fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
         .iter()
         .filter(|(vk, _)| keys.iter().any(|k| k.virtual_key == *vk))
         .fold(0, |all, (_, action)| all | action);
+    if playstation::mute_held() {
+        held |= menu::FIRST_PERSON;
+    }
     // Fullscreen owns Enter until it lifts. Mask only keyboard confirmation,
     // before joining the controller buttons below.
     thread_local! { static FULLSCREEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }

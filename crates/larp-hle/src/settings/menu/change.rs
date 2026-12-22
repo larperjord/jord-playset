@@ -20,6 +20,8 @@ pub(super) fn default_value(s: &State, opt: &Opt) -> Option<f64> {
             let on = std::env::var("LARP_RAIN_FIX").is_ok_and(|v| matches!(v.trim(), "1" | "on" | "true"));
             Some(if on { 1.0 } else { 0.0 })
         }
+        Target::SirenBrightness => Some(f64::from(crate::sirens::launcher().0)),
+        Target::SirenRange => Some(f64::from(crate::sirens::launcher().1)),
         _ => crate::settings::layer_default(def)
             .and_then(|text| def.choices.iter().find(|c| c.text == text))
             .map(|c| c.value)

@@ -47,6 +47,33 @@ const MINIMAP_ZOOM: &[Choice] = &[
     c("3x", 3.0),
 ];
 
+/// `time_of_day`: minutes after midnight, -1 leaves the clock alone.
+const TIMES_OF_DAY: &[Choice] = &[
+    c("leave", -1.0),
+    c("00:00", 0.0),
+    c("03:00", 180.0),
+    c("06:00", 360.0),
+    c("09:00", 540.0),
+    c("12:00", 720.0),
+    c("15:00", 900.0),
+    c("18:00", 1080.0),
+    c("20:00", 1200.0),
+    c("22:00", 1320.0),
+];
+
+/// `siren_brightness` and `siren_range`: times the title's own.
+const SIREN_SCALE: &[Choice] = &[
+    c("1x", 1.0),
+    c("1.25x", 1.25),
+    c("1.5x", 1.5),
+    c("1.75x", 1.75),
+    c("2x", 2.0),
+    c("2.5x", 2.5),
+    c("3x", 3.0),
+    c("3.5x", 3.5),
+    c("4x", 4.0),
+];
+
 /// What an option sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -126,6 +153,13 @@ pub enum Target {
     TrafficDensity,
     /// F9 performance overlay size relative to the monitor's text scale.
     PanelScale,
+    /// How strongly emergency light bars light their surroundings, times the
+    /// title's own (`larp_hle::sirens`). Default follows LARP_SIREN_LIGHTS.
+    SirenBrightness,
+    /// How far they reach. Default follows LARP_SIREN_RANGE.
+    SirenRange,
+    /// Moves the title's clock on to this time once (`larp_hle::clock`).
+    TimeOfDay,
     /// Live override of the launcher rain fix. Default follows LARP_RAIN_FIX.
     RainFix,
     /// When the performance advisor shows alerts or its limiter bar
@@ -174,7 +208,8 @@ impl Target {
             Target::DisplayMode => Some("borderless"),
             Target::Hdr => Some("off"),
             Target::HdrPaperWhite => Some("150"),
-            Target::RainFix => Some("launcher"),
+            Target::RainFix | Target::SirenBrightness | Target::SirenRange => Some("launcher"),
+            Target::TimeOfDay => Some("leave"),
             Target::PerfAlerts => Some("auto"),
             Target::StickCurve(_) => Some("linear"),
             Target::DrawScale
@@ -216,6 +251,9 @@ impl Target {
             | Target::TrafficDensity
             | Target::PanelScale
             | Target::RainFix
+            | Target::SirenBrightness
+            | Target::SirenRange
+            | Target::TimeOfDay
             | Target::PerfAlerts
             | Target::StickSensitivity(_)
             | Target::StickCurve(_) => false,
@@ -1028,6 +1066,36 @@ pub const SETTINGS: &[Setting] = &[
         about: "Default follows the launcher. On or Off overrides it immediately. Missions and cutscenes keep their own rain.",
         target: Target::RainFix,
         choices: SWITCH,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "siren_brightness",
+        page: Page::Picture,
+        label: "Siren brightness",
+        about: "How strongly police and other emergency lights light up what is around them. Default follows the launcher. Game build 1.0.2.1 only.",
+        target: Target::SirenBrightness,
+        choices: SIREN_SCALE,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "siren_range",
+        page: Page::Picture,
+        label: "Siren reach",
+        about: "How far those lights reach. Default follows the launcher. Game build 1.0.2.1 only.",
+        target: Target::SirenRange,
+        choices: SIREN_SCALE,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "time_of_day",
+        page: Page::Picture,
+        label: "Time of day",
+        about: "Moves the game's clock on to this time, once, when you change it in play. Saving keeps the new time. Game build 1.0.2.1 only.",
+        target: Target::TimeOfDay,
+        choices: TIMES_OF_DAY,
         when: When::Now,
         env: None,
     },

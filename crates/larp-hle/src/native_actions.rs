@@ -715,6 +715,7 @@ unsafe extern "C" fn input_update(_regs: *mut Regs) {
         let world = crate::vehicle::in_world();
         let paused = crate::mouselook::menu_or_paused().is_some();
         let in_world = world && !paused;
+        crate::clock::frame(in_world);
         let world_seat = if world { crate::vehicle::seat() } else { Seat::None };
         let seat = if in_world { world_seat } else { Seat::None };
         let on_foot = in_world && seat == Seat::None;

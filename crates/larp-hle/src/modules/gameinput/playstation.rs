@@ -842,6 +842,26 @@ fn raw_clicks(pad: Sony, report: &[u8], bluetooth: bool) -> (bool, bool) {
     (bytes[1] & 0x10 != 0, bytes[2] & 0x02 != 0)
 }
 
+/// A DualSense's mute button is down: it switches first person, as F7 does.
+/// The console pad has no such button, so the title never misses it.
+static MUTE_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn mute_held() -> bool {
+    MUTE_HELD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The mute button in a DualSense's full report. The short Bluetooth report
+/// (0x01) and the DualShock 4's count reports in these bits.
+#[cfg(any(windows, test))]
+fn raw_mute(pad: Sony, report: &[u8], bluetooth: bool) -> bool {
+    let at = match (pad, report.first(), bluetooth) {
+        (Sony::DualSense, Some(0x01), false) => 10,
+        (Sony::DualSense, Some(0x31), true) => 11,
+        _ => return false,
+    };
+    report.get(at).is_some_and(|b| b & 0x04 != 0)
+}
+
 /// Applies a split-click right-half override (`VIEW` -> `MENU`) while keeping
 /// `VIEW` set if Create/Share is held simultaneously.
 #[cfg(any(windows, test))]
@@ -1227,8 +1247,8 @@ mod host {
 
     use super::super::Motors;
     use super::{
-        CONNECTED_NOW, DONGLE, PadState, RELEASING, SONY, Sony, Triggers, apply_split_click,
-        clear_effects, dongle_empty, effect_off, enabled, lightbar, mac, parse, raw_clicks,
+        CONNECTED_NOW, DONGLE, MUTE_HELD, PadState, RELEASING, SONY, Sony, Triggers, apply_split_click,
+        clear_effects, dongle_empty, effect_off, enabled, lightbar, mac, parse, raw_clicks, raw_mute,
         release_report, resolve_trigger_transition, rumble_report_with_lightbar, serial_mac,
         sync_active_hooks, triggers,
     };
@@ -1451,6 +1471,22 @@ mod host {
     }
 
     #[cfg(test)]
+    #[test]
+    fn mute_is_read_only_from_a_dualsense_full_report() {
+        use super::raw_mute;
+        let with = |id: u8, at: usize, bits: u8| {
+            let mut r = [0u8; 78];
+            (r[0], r[at]) = (id, bits);
+            r
+        };
+        assert!(raw_mute(Sony::DualSense, &with(0x31, 11, 0x04), true));
+        assert!(raw_mute(Sony::DualSense, &with(0x01, 10, 0x04), false));
+        assert!(!raw_mute(Sony::DualSense, &with(0x31, 11, 0x03), true), "PS and touchpad");
+        assert!(!raw_mute(Sony::DualSense, &[0x01, 0, 0, 0, 0, 0, 0, 0xff, 0, 0], true), "the short report's counter");
+        assert!(!raw_mute(Sony::DualShock4, &with(0x11, 9, 0xff), true));
+        assert!(!raw_mute(Sony::DualSense, &[0x31], true));
+    }
+
     #[test]
     fn split_click_override_keeps_create_view_bit_when_both_held() {
         let mut only_touchpad = PadState {
@@ -1853,6 +1889,7 @@ mod host {
                 // Silent: whatever was held is not held any more, and the
                 // pad may be gone without the read failing.
                 touchpad.reset();
+                MUTE_HELD.store(false, Ordering::Relaxed);
                 set(None, Some(None));
                 if !full_reports(handle, kind, &mut reports.feature) {
                     // SAFETY: cancel the read and wait for it to end, so
@@ -1865,6 +1902,7 @@ mod host {
                 }
             }
             let report = &reports.input[..got as usize];
+            MUTE_HELD.store(raw_mute(kind, report, bluetooth), Ordering::Relaxed);
             // The adapter without a pad: nothing held, and no pad listed.
             let mut pulse_update: Option<Option<(u32, Instant)>> = None;
             let state = if dongle && dongle_empty(report) {
@@ -1931,6 +1969,7 @@ mod host {
         // Release adaptive triggers before closing the HID handle so resistance
         // does not stick until the pad is power-cycled (#1285).
         release_adaptive_triggers(handle, wrote, kind, bluetooth, reports.output);
+        MUTE_HELD.store(false, Ordering::Relaxed);
         on_pad_disconnected(id);
         // SAFETY: ours, and nothing uses them any more.
         unsafe {

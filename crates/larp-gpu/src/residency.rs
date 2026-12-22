@@ -12,6 +12,55 @@ use windows::core::Interface;
 // already be visible to an earlier list, so its writer waits on the CPU.
 // Placed resources stay under their heap's existing residency policy.
 
+/// The flags of a texture the card writes: a target, a depth buffer or an
+/// unordered view.
+const WRITTEN: i32 = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET.0
+    | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0
+    | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0;
+
+fn card_writes(flags: D3D12_RESOURCE_FLAGS) -> bool {
+    flags.0 & WRITTEN != 0
+}
+
+/// Puts a committed texture the card writes at HIGH residency priority, as
+/// the alias pool's heap is (`crate::poolheap`). Past the budget the system
+/// moves memory to the PC's by priority; a target moved there costs every
+/// frame from then on (2026-12-22: 13.5 GB for a moment, 45 to 22 fps for
+/// the rest of the run), a streamed texture little. `LARP_RESIDENCY_TARGETS=0`
+/// turns it off.
+pub(crate) fn keep_target(texture: &ID3D12Resource, flags: D3D12_RESOURCE_FLAGS) {
+    static ON: OnceLock<bool> = OnceLock::new();
+    if !card_writes(flags)
+        || !crate::perf_flags::env_bool(&ON, "LARP_RESIDENCY_TARGETS", "targets at high residency priority")
+    {
+        return;
+    }
+    let (Some(host), Ok(pageable)) = (crate::host::host(), texture.cast::<ID3D12Pageable>()) else { return };
+    let Ok(device) = host.device.cast::<ID3D12Device1>() else { return };
+    // SAFETY: one live committed resource and one priority.
+    let set = unsafe {
+        device.SetResidencyPriority(1, [Some(pageable)].as_ptr(), [D3D12_RESIDENCY_PRIORITY_HIGH].as_ptr())
+    };
+    if let Err(e) = set {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::warn!(error = %e, "residency: a target's priority was refused (said once)"));
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::*;
+
+    #[test]
+    fn only_textures_the_card_writes_are_kept() {
+        assert!(!card_writes(D3D12_RESOURCE_FLAG_NONE));
+        assert!(!card_writes(D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS));
+        assert!(card_writes(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET));
+        assert!(card_writes(D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL));
+        assert!(card_writes(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS));
+    }
+}
+
 struct PagingFence {
     fence: ID3D12Fence,
     value: u64,

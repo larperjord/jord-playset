@@ -1,5 +1,5 @@
 //! Emergency light bars light their surroundings more strongly
-//! (`LARP_SIREN_LIGHTS=<factor>`, 1.0 to 3.0) and further
+//! (`LARP_SIREN_LIGHTS=<factor>`, 1.0 to 4.0) and further
 //! (`LARP_SIREN_RANGE=<factor>`, 1.0 to 4.0, by default the same factor),
 //! build 1.0.2.1 (`b99f876b`, RVAs from the preferred base `0x140000000`).
 //!
@@ -26,9 +26,9 @@
 //! they are. The bones seen are logged once each, so a light bar on other
 //! bones shows in the log.
 //!
-//! Without `LARP_SIREN_LIGHTS` (unset or empty) nothing is hooked. `1` hooks
-//! and reports; `LARP_SIREN_LIGHTS=1` with `LARP_SIREN_RANGE=2` scales the
-//! reach alone.
+//! F10 sets both live (`siren_brightness`, `siren_range`); its default is the
+//! launcher's value, 1 without one. The function is hooked on this build
+//! either way, and at 1 and 1 changes nothing.
 //!
 //! The function was found from the source comments of Menyoo DX12
 //! (github.com/joeplenty/menyoo-dx12, MIT) and checked against the title.
@@ -68,7 +68,7 @@ const SIRENS: u32 = 60;
 /// The top byte of a definition's flags on every light bar light seen loaded.
 const FLAGS_EMERGENCY: u32 = 3;
 
-const MAX_FACTOR: f32 = 3.0;
+const MAX_FACTOR: f32 = 4.0;
 const MAX_RANGE: f32 = 4.0;
 const RANGE_CAP: f32 = 500.0;
 const BRIGHTNESS_CAP: f32 = 1.0e6;
@@ -148,14 +148,41 @@ fn parse(raw: Option<&str>, max: f32) -> Option<f32> {
     v.is_finite().then(|| v.clamp(1.0, max))
 }
 
-/// Intensity and range factors; `None` when `LARP_SIREN_LIGHTS` asks for
-/// nothing (unset or empty).
-fn factors(lights: Option<&str>, range: Option<&str>) -> Option<(f32, f32)> {
-    if lights.is_none_or(|l| l.trim().is_empty()) {
-        return None;
+/// The launcher's brightness and range factors, 1 and 1 without any. Unset,
+/// the range follows the brightness.
+fn factors(lights: Option<&str>, range: Option<&str>) -> (f32, f32) {
+    let brightness = parse(lights, MAX_FACTOR).unwrap_or(1.0);
+    (brightness, parse(range, MAX_RANGE).unwrap_or(brightness))
+}
+
+/// What F10's default stands for.
+pub fn launcher() -> (f32, f32) {
+    static LAUNCHER: LazyLock<(f32, f32)> = LazyLock::new(|| {
+        let var = |name| std::env::var(name).ok();
+        factors(var("LARP_SIREN_LIGHTS").as_deref(), var("LARP_SIREN_RANGE").as_deref())
+    });
+    *LAUNCHER
+}
+
+/// F10's `siren_brightness`; `None` follows the launcher.
+pub fn set_brightness(value: Option<f32>) {
+    let v = value.map_or(launcher().0, |v| v.clamp(1.0, MAX_FACTOR));
+    FACTOR.store(v.to_bits(), Ordering::Relaxed);
+}
+
+/// F10's `siren_range`; `None` follows the launcher.
+pub fn set_range(value: Option<f32>) {
+    let v = value.map_or(launcher().1, |v| v.clamp(1.0, MAX_RANGE));
+    RANGE.store(v.to_bits(), Ordering::Relaxed);
+}
+
+/// The menu's line under the two rows.
+pub fn status() -> String {
+    if HOOKED.load(Ordering::Acquire) {
+        String::new()
+    } else {
+        "Needs game version 1.0.2.1. Your choice is saved.".into()
     }
-    let intensity = parse(lights, MAX_FACTOR).unwrap_or(1.0);
-    Some((intensity, parse(range, MAX_RANGE).unwrap_or(intensity)))
 }
 
 /// `v * factor` up to `cap`, never lowered; `None` for nothing to do.
@@ -167,18 +194,12 @@ fn scaled(v: f32, factor: f32, cap: f32) -> Option<f32> {
     (new > v).then_some(new)
 }
 
-/// Hooks the function on build 1.0.2.1. Call before the title runs. Does
-/// nothing at all while `LARP_SIREN_LIGHTS` is unset or empty.
+/// Hooks the function on build 1.0.2.1. Call before the title runs. The
+/// factors come from the settings ([`set_brightness`], [`set_range`]).
 pub fn install_for(blake3_hex: &str, base: usize) {
-    let lights = std::env::var("LARP_SIREN_LIGHTS").ok();
-    let range = std::env::var("LARP_SIREN_RANGE").ok();
-    let Some((intensity, range)) = factors(lights.as_deref(), range.as_deref()) else { return };
     if !blake3_hex.to_ascii_lowercase().starts_with(BUILD_1_0_2_1) {
-        tracing::warn!("siren lights: not for this build, LARP_SIREN_LIGHTS does nothing");
         return;
     }
-    FACTOR.store(intensity.to_bits(), Ordering::Relaxed);
-    RANGE.store(range.to_bits(), Ordering::Relaxed);
     LazyLock::force(&START);
     LazyLock::force(&SIREN_BONES);
     // SAFETY: the mapped image of this build before the title runs;
@@ -195,7 +216,8 @@ pub fn install_for(blake3_hex: &str, base: usize) {
                 tracing::warn!("siren lights: the brightness of one kind of vehicle light stays as it is: {e}");
             }
             HOOKED.store(true, Ordering::Release);
-            tracing::info!(intensity, range, fade = fade.is_ok(), "siren lights: hooked where vehicle lights are made");
+            let of = |v: &AtomicU32| f32::from_bits(v.load(Ordering::Relaxed));
+            tracing::info!(brightness = of(&FACTOR), range = of(&RANGE), fade = fade.is_ok(), "siren lights: hooked where vehicle lights are made");
         }
         Err(e) => tracing::warn!("siren lights: not in, the function's entry is not the code expected: {e}"),
     }
@@ -362,13 +384,14 @@ mod tests {
 
     #[test]
     fn sirens_factors_parse_and_clamp() {
-        assert_eq!(factors(None, Some("2")), None);
-        assert_eq!(factors(Some(" "), None), None);
-        assert_eq!(factors(Some("2"), None), Some((2.0, 2.0)));
-        assert_eq!(factors(Some("9"), Some("9")), Some((3.0, 4.0)));
-        assert_eq!(factors(Some("1"), Some("2")), Some((1.0, 2.0)));
-        assert_eq!(factors(Some("0.5"), Some("nan")), Some((1.0, 1.0)));
-        assert_eq!(factors(Some("x"), None), Some((1.0, 1.0)));
+        assert_eq!(factors(None, None), (1.0, 1.0));
+        assert_eq!(factors(Some(" "), None), (1.0, 1.0));
+        assert_eq!(factors(None, Some("2")), (1.0, 2.0));
+        assert_eq!(factors(Some("2"), None), (2.0, 2.0));
+        assert_eq!(factors(Some("9"), Some("9")), (4.0, 4.0));
+        assert_eq!(factors(Some("1"), Some("2")), (1.0, 2.0));
+        assert_eq!(factors(Some("0.5"), Some("nan")), (1.0, 1.0));
+        assert_eq!(factors(Some("x"), None), (1.0, 1.0));
     }
 
     #[test]

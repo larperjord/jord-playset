@@ -227,6 +227,12 @@ options! {
         "heat_haze" => row("Heat haze", "Shimmer above hot roads and engines."),
         "rain_fix" => row("Rain fix",
             "Brings back missing rain in free roam. Missions and cutscenes keep their own rain."),
+        "siren_brightness" => row("Siren brightness",
+            "How strongly police and other emergency lights light up what is around them.").slider(),
+        "siren_range" => row("Siren reach", "How far police and other emergency lights reach.").slider(),
+        "time_of_day" => row("Time of day",
+            "Moves the game's clock on to this time once, a second after you choose it. If you save, the new \
+             time is saved too."),
     }
     EXPERIMENTAL("Experimental") {
         "neural_rendering" => row("Neural Rendering",
@@ -257,8 +263,8 @@ options! {
     }
     CAMERA("Camera") {
         "first_person" => row("First-person view",
-            "Shows your character's view on foot, and in vehicles unless you choose otherwise below. \
-             Cutscenes keep the game's own view. F7 switches views while you play. Requires game version 1.0.2.1."),
+            "Your character's view on foot, and in vehicles if chosen below. \
+             Cutscenes keep the game's own view. F7 or the DualSense's mute button switches views. Game version 1.0.2.1 only."),
         "first_person_vehicles" => row("First-person view in vehicles",
             "Third person switches to the game's own camera while you sit in any vehicle and back to first \
              person on foot. Needs mouse and keyboard support.")
@@ -472,6 +478,7 @@ pub(super) fn choice(key: &str, text: &'static str) -> Cow<'static, str> {
         ("first_person_vehicles", "first person") => "First person",
         ("first_person_vehicles", "third person") => "Third person",
         ("first_person_crosshair", "aiming") => "While aiming",
+        ("time_of_day", "leave") => "Leave as is",
         ("decoration_resolution_shift" | "lens_flares_screen_res_div_exponent", shift) => match shift {
             "0" => "Full",
             "1" => "Half",
