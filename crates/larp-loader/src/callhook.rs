@@ -48,6 +48,17 @@ pub type Before = unsafe extern "C" fn(*mut Regs);
 /// its `rax`, and the slot to write the real return address into.
 pub type After = unsafe extern "C" fn(u64, *mut u64);
 
+/// Inside an [`After`] routine: where the function's returned `xmm0` (its low
+/// f32) is kept until the stub puts it back, so the routine can change it.
+/// `slot` is the routine's second argument.
+///
+/// # Safety
+/// `slot` is the one the running [`After`] routine was called with.
+pub unsafe fn returned_f32(slot: *mut u64) -> *mut f32 {
+    // SAFETY: `after_code`: xmm0 at rsp+0x20, the slot at rsp+0x38.
+    unsafe { slot.cast::<u8>().sub(0x18).cast() }
+}
+
 /// Whether `code` (5 bytes at address `site`) is `call target`.
 pub fn is_call_to(code: &[u8], site: usize, target: usize) -> bool {
     code.len() >= 5
@@ -213,4 +224,48 @@ pub fn after_stub(after: After) -> Result<usize> {
     NEAR.store(stub, Ordering::Relaxed);
     made.push((after as usize, stub));
     Ok(stub)
+}
+
+#[cfg(test)]
+mod returned_value_tests {
+    use super::*;
+
+    static STUB: AtomicUsize = AtomicUsize::new(0);
+    static RET: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn entered(regs: *mut Regs) {
+        // SAFETY: the thunk's saved registers.
+        unsafe {
+            RET.store((*regs).ret as usize, Ordering::Relaxed);
+            (*regs).ret = STUB.load(Ordering::Relaxed) as u64;
+        }
+    }
+
+    unsafe extern "C" fn returned(_rax: u64, slot: *mut u64) {
+        // SAFETY: the stub's slot.
+        unsafe {
+            *slot = RET.load(Ordering::Relaxed) as u64;
+            *returned_f32(slot) *= 3.0;
+        }
+    }
+
+    /// Generated code calls a function returning 0.25 in xmm0; with the call
+    /// redirected, the caller gets it scaled.
+    #[test]
+    fn an_after_routine_changes_the_returned_f32() {
+        // sub rsp,0x28; call +0x17 (to 0x20); add rsp,0x28; ret
+        let mut code = vec![0x48, 0x83, 0xEC, 0x28, 0xE8, 0x17, 0, 0, 0, 0x48, 0x83, 0xC4, 0x28, 0xC3];
+        code.resize(0x20, 0xCC);
+        code.push(0xB8); // mov eax, 0.25f32
+        code.extend(0.25f32.to_bits().to_le_bytes());
+        code.extend([0x66, 0x0F, 0x6E, 0xC0, 0xC3]); // movd xmm0, eax; ret
+        let at = place(an_after_routine_changes_the_returned_f32 as *const () as usize, &code).unwrap();
+        // SAFETY: the code above is such a function.
+        let f: extern "C" fn() -> f32 = unsafe { std::mem::transmute(at) };
+        assert_eq!(f(), 0.25);
+        STUB.store(after_stub(returned).unwrap(), Ordering::Relaxed);
+        // SAFETY: our own code, which only this test runs.
+        unsafe { redirect_call(at + 4, at + 0x20, entered) }.unwrap();
+        assert_eq!((f(), f()), (0.75, 0.75));
+    }
 }

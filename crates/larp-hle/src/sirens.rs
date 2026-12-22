@@ -8,18 +8,18 @@
 //! component, `rdx` the scene light being filled, `r8` the light's
 //! definition in the vehicle's model.
 //!
-//! - Scene light: range f32 at `+0x40`, cone radius and height f32 at
-//!   `+0x60`/`+0x64` (made from the range before the call), type u32 at
-//!   `+0x84` (2: spot). It is filled anew for each frame, so scaling the
-//!   range at the function's entry never adds up.
-//! - Definition: flags u32 at `+0xa0`, intensity f32 at `+0xac` (the callers
-//!   read it after the call), a range multiplier f32 at `+0xfc` (the function
-//!   applies it to the range), the hash of the bone's name u32 at `+0x110`
-//!   (the title compares it with its headlight bones at `0x1281060`). It is
-//!   shared by every vehicle of the model and stays loaded, so its intensity
-//!   is scaled once: a table keyed by address keeps what was written, and a
-//!   definition that still holds that value is left alone. One loaded anew at
-//!   the same address holds the title's value again and is scaled again.
+//! - Scene light: range f32 at `+0x40`, brightness f32 at `+0x44`, cone radius
+//!   and height f32 at `+0x60`/`+0x64` (made from the range before the call),
+//!   type u32 at `+0x84` (2: spot). It is filled anew for each frame, so
+//!   scaling it at the function's entry never adds up.
+//! - Definition: flags u32 at `+0xa0`, the hash of the bone's name u32 at
+//!   `+0x110` (the title compares it with its headlight bones at
+//!   `0x1281060`). Shared by every vehicle of the model; only read here.
+//!
+//! Two of the callers have put the brightness in the scene light before the
+//! call. The third (`0x1f01a0`) keeps it in a register, multiplies it with
+//! what `0x558dbb0` (a fade by distance and angle) returns right after, and
+//! writes it at its end: there that returned value is scaled.
 //!
 //! Only lights on the bones `siren1`..`siren20` and `siren_glass1`..
 //! `siren_glass20` are touched: headlights, indicators and the rest stay as
@@ -33,9 +33,9 @@
 //! The function was found from the source comments of Menyoo DX12
 //! (github.com/joeplenty/menyoo-dx12, MIT) and checked against the title.
 
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::cell::Cell;
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use larp_loader::callhook::{self, Regs};
 
@@ -47,24 +47,26 @@ const BUILD_LIGHT_PROLOGUE: [u8; 19] = [
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0xc8, 0, 0, 0,
 ];
 
+/// In the third caller: the call of the fade, and where the hooked function
+/// returns to there.
+const FADE: usize = 0x0558_dbb0;
+const FADE_CALL: usize = 0x001f_082d;
+const FADE_CALLER_RET: usize = 0x001f_0815;
+
 const LIGHT_RANGE: usize = 0x40;
+const LIGHT_BRIGHTNESS: usize = 0x44;
 const LIGHT_CONE_RADIUS: usize = 0x60;
 const LIGHT_CONE_HEIGHT: usize = 0x64;
 const LIGHT_TYPE: usize = 0x84;
 const TYPE_SPOT: u32 = 2;
 
 const DEF_FLAGS: usize = 0xa0;
-const DEF_INTENSITY: usize = 0xac;
 const DEF_BONE: usize = 0x110;
 
 const MAX_FACTOR: f32 = 3.0;
 const MAX_RANGE: f32 = 4.0;
 const RANGE_CAP: f32 = 500.0;
-const INTENSITY_CAP: f32 = 1.0e6;
-/// Definitions remembered; past it the table starts over (a definition still
-/// holding a scaled value would then be scaled again, so it is far above what
-/// the models of one session hold).
-const MAX_DEFS: usize = 1 << 16;
+const BRIGHTNESS_CAP: f32 = 1.0e6;
 const BONES_LOGGED: usize = 96;
 const REPORT_EVERY_MS: u64 = 1_000;
 
@@ -73,11 +75,18 @@ static RANGE: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static HOOKED: AtomicBool = AtomicBool::new(false);
 static NEXT_REPORT_MS: AtomicU64 = AtomicU64::new(0);
 static START: LazyLock<std::time::Instant> = LazyLock::new(std::time::Instant::now);
-/// Address of a siren light's definition -> the intensity written there.
-static WRITTEN: LazyLock<Mutex<HashMap<usize, u32>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static BASE: AtomicUsize = AtomicUsize::new(0);
+static FADE_AFTER: AtomicUsize = AtomicUsize::new(0);
 static SIREN_BONES: LazyLock<Vec<u32>> = LazyLock::new(siren_bones);
 static SEEN: [Seen; BONES_LOGGED] = [const { Seen::new() }; BONES_LOGGED];
 static SIREN_CALLS: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// A light bar's light was just made for the third caller: its fade is next.
+    static FADE_NEXT: Cell<bool> = const { Cell::new(false) };
+    /// The return address of the fade being scaled, 0 for none.
+    static FADE_RET: Cell<u64> = const { Cell::new(0) };
+}
 
 /// One bone seen, for the log: filled by the hook, reported by [`poll`].
 struct Seen {
@@ -85,7 +94,7 @@ struct Seen {
     flags: AtomicU32,
     kind: AtomicU32,
     range: AtomicU32,
-    intensity: AtomicU32,
+    brightness: AtomicU32,
     /// 0 empty, 1 filled, 2 logged.
     state: AtomicU32,
 }
@@ -97,7 +106,7 @@ impl Seen {
             flags: AtomicU32::new(0),
             kind: AtomicU32::new(0),
             range: AtomicU32::new(0),
-            intensity: AtomicU32::new(0),
+            brightness: AtomicU32::new(0),
             state: AtomicU32::new(0),
         }
     }
@@ -153,15 +162,6 @@ fn scaled(v: f32, factor: f32, cap: f32) -> Option<f32> {
     (new > v).then_some(new)
 }
 
-/// What to write over a definition's intensity `now`, given what was written
-/// there before.
-fn definition_write(written: Option<u32>, now: f32, factor: f32) -> Option<f32> {
-    if written == Some(now.to_bits()) {
-        return None;
-    }
-    scaled(now, factor, INTENSITY_CAP)
-}
-
 /// Hooks the function on build 1.0.2.1. Call before the title runs. Does
 /// nothing at all while `LARP_SIREN_LIGHTS` is unset or empty.
 pub fn install_for(blake3_hex: &str, base: usize) {
@@ -175,14 +175,22 @@ pub fn install_for(blake3_hex: &str, base: usize) {
     FACTOR.store(intensity.to_bits(), Ordering::Relaxed);
     RANGE.store(range.to_bits(), Ordering::Relaxed);
     LazyLock::force(&START);
-    LazyLock::force(&WRITTEN);
     LazyLock::force(&SIREN_BONES);
     // SAFETY: the mapped image of this build before the title runs;
     // `hook_entry` compares the prologue first, and nothing jumps into it.
     match unsafe { callhook::hook_entry(base + BUILD_LIGHT, &BUILD_LIGHT_PROLOGUE, light_entered) } {
         Ok(()) => {
+            BASE.store(base, Ordering::Relaxed);
+            let fade = callhook::after_stub(fade_returned).and_then(|stub| {
+                FADE_AFTER.store(stub, Ordering::Relaxed);
+                // SAFETY: as above; the call there is compared first.
+                unsafe { callhook::redirect_call(base + FADE_CALL, base + FADE, fade_entered) }
+            });
+            if let Err(e) = &fade {
+                tracing::warn!("siren lights: the brightness of one kind of vehicle light stays as it is: {e}");
+            }
             HOOKED.store(true, Ordering::Release);
-            tracing::info!(intensity, range, "siren lights: hooked where vehicle lights are made");
+            tracing::info!(intensity, range, fade = fade.is_ok(), "siren lights: hooked where vehicle lights are made");
         }
         Err(e) => tracing::warn!("siren lights: not in, the function's entry is not the code expected: {e}"),
     }
@@ -194,41 +202,52 @@ fn ptr_ok(at: usize) -> bool {
 
 unsafe extern "C" fn light_entered(regs: *mut Regs) {
     // SAFETY: `callhook`'s saved registers.
-    let (light, def) = unsafe { ((*regs).rdx as usize, (*regs).r8 as usize) };
+    let (light, def, ret) = unsafe { ((*regs).rdx as usize, (*regs).r8 as usize, (*regs).ret as usize) };
     if !ptr_ok(light) || !ptr_ok(def) {
         return;
     }
     // SAFETY: the function's own arguments; it and its callers read these
     // same fields of both, and the light is the caller's to fill.
-    unsafe { scale(light, def) };
+    let siren = unsafe { scale(light, def) };
+    FADE_NEXT.set(siren && ret == BASE.load(Ordering::Relaxed) + FADE_CALLER_RET);
 }
 
-/// Writes one f32 through the kernel: `false` instead of a fault where the
-/// page is not writable.
-fn write_f32(at: usize, v: f32) -> bool {
-    use windows_sys::Win32::System::Diagnostics::Debug::WriteProcessMemory;
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
-    let bytes = v.to_le_bytes();
-    let mut done = 0usize;
-    // SAFETY: our own process; four bytes from a local.
-    let ok = unsafe { WriteProcessMemory(GetCurrentProcess(), at as *const _, bytes.as_ptr().cast(), 4, &mut done) };
-    ok != 0 && done == 4
+unsafe extern "C" fn fade_entered(regs: *mut Regs) {
+    if FADE_NEXT.replace(false) && FADE_RET.get() == 0 {
+        // SAFETY: `callhook`'s saved registers and return slot.
+        unsafe {
+            FADE_RET.set((*regs).ret);
+            (*regs).ret = FADE_AFTER.load(Ordering::Relaxed) as u64;
+        }
+    }
 }
 
+unsafe extern "C" fn fade_returned(_rax: u64, slot: *mut u64) {
+    // SAFETY: `after_stub`'s return slot and the value it keeps.
+    unsafe {
+        *slot = FADE_RET.replace(0);
+        let fade = callhook::returned_f32(slot);
+        *fade *= f32::from_bits(FACTOR.load(Ordering::Relaxed));
+    }
+}
+
+/// Scales the light if it is a light bar's, and says whether it is.
+///
 /// # Safety
 /// `light` is a scene light only this thread is filling, `def` a loaded light
 /// definition (see the module).
-unsafe fn scale(light: usize, def: usize) {
+unsafe fn scale(light: usize, def: usize) -> bool {
     // SAFETY: the caller's promise, for every read and write below.
     unsafe {
         let bone = ((def + DEF_BONE) as *const u32).read_unaligned();
         let range_at = (light + LIGHT_RANGE) as *mut f32;
         let range = range_at.read_unaligned();
-        let intensity_at = (def + DEF_INTENSITY) as *const AtomicU32;
+        let brightness_at = (light + LIGHT_BRIGHTNESS) as *mut f32;
+        let brightness = brightness_at.read_unaligned();
         let kind = ((light + LIGHT_TYPE) as *const u32).read_unaligned();
-        note(bone, ((def + DEF_FLAGS) as *const u32).read_unaligned(), kind, range, (*intensity_at).load(Ordering::Relaxed));
+        note(bone, ((def + DEF_FLAGS) as *const u32).read_unaligned(), kind, range, brightness);
         if SIREN_BONES.binary_search(&bone).is_err() {
-            return;
+            return false;
         }
         SIREN_CALLS.fetch_add(1, Ordering::Relaxed);
         if let Some(new) = scaled(range, f32::from_bits(RANGE.load(Ordering::Relaxed)), RANGE_CAP) {
@@ -240,26 +259,15 @@ unsafe fn scale(light: usize, def: usize) {
                 }
             }
         }
-        let factor = f32::from_bits(FACTOR.load(Ordering::Relaxed));
-        if factor > 1.0 {
-            // Held across the read and the write: two threads making lights of
-            // the same model must not both scale it.
-            let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-            let now = f32::from_bits((*intensity_at).load(Ordering::Relaxed));
-            if let Some(new) = definition_write(written.get(&def).copied(), now, factor) {
-                if written.len() >= MAX_DEFS {
-                    written.clear();
-                }
-                // Not writable: remembered as it is, so it is not tried again.
-                let kept = if write_f32(def + DEF_INTENSITY, new) { new } else { now };
-                written.insert(def, kept.to_bits());
-            }
+        if let Some(new) = scaled(brightness, f32::from_bits(FACTOR.load(Ordering::Relaxed)), BRIGHTNESS_CAP) {
+            brightness_at.write_unaligned(new);
         }
+        true
     }
 }
 
 /// Keeps the first light seen on each bone for the log.
-fn note(bone: u32, flags: u32, kind: u32, range: f32, intensity: u32) {
+fn note(bone: u32, flags: u32, kind: u32, range: f32, brightness: f32) {
     if bone == 0 {
         return;
     }
@@ -269,7 +277,7 @@ fn note(bone: u32, flags: u32, kind: u32, range: f32, intensity: u32) {
                 s.flags.store(flags, Ordering::Relaxed);
                 s.kind.store(kind, Ordering::Relaxed);
                 s.range.store(range.to_bits(), Ordering::Relaxed);
-                s.intensity.store(intensity, Ordering::Relaxed);
+                s.brightness.store(brightness.to_bits(), Ordering::Relaxed);
                 s.state.store(1, Ordering::Release);
                 return;
             }
@@ -317,7 +325,7 @@ pub fn poll() {
             flags = format_args!("{:#x}", s.flags.load(Ordering::Relaxed)),
             kind = s.kind.load(Ordering::Relaxed),
             range = f32::from_bits(s.range.load(Ordering::Relaxed)),
-            intensity = f32::from_bits(s.intensity.load(Ordering::Relaxed)),
+            brightness = f32::from_bits(s.brightness.load(Ordering::Relaxed)),
             siren_lights_made = SIREN_CALLS.load(Ordering::Relaxed),
             "siren lights: vehicle light seen (values before scaling)"
         );
@@ -362,43 +370,52 @@ mod tests {
         assert_eq!(scaled(0.0, 2.0, 500.0), None);
     }
 
-    /// The whole hook body on made-up records. The factors and the table are
-    /// shared, so this is the only test that sets them.
+    /// The hook bodies on made-up records. The factors are shared, so this is
+    /// the only test that sets them.
     #[test]
-    fn sirens_scale_only_light_bars_and_definitions_once() {
+    fn sirens_scale_only_light_bars() {
         FACTOR.store(2.0f32.to_bits(), Ordering::Relaxed);
         RANGE.store(3.0f32.to_bits(), Ordering::Relaxed);
         let mut light = [0u32; 0x100];
         let mut def = [0u32; 0x100];
-        let fill = |light: &mut [u32], kind: u32| {
+        let mut run = |bone: &[u8], kind: u32| {
             light[LIGHT_RANGE / 4] = 10.0f32.to_bits();
+            light[LIGHT_BRIGHTNESS / 4] = 50.0f32.to_bits();
             light[LIGHT_CONE_RADIUS / 4] = 4.0f32.to_bits();
             light[LIGHT_CONE_HEIGHT / 4] = 9.0f32.to_bits();
             light[LIGHT_TYPE / 4] = kind;
+            def[DEF_BONE / 4] = joaat(bone);
+            // SAFETY: both are ours and long enough for every field.
+            let siren = unsafe { scale(light.as_mut_ptr() as usize, def.as_mut_ptr() as usize) };
+            let f = |off: usize| f32::from_bits(light[off / 4]);
+            (siren, f(LIGHT_RANGE), f(LIGHT_BRIGHTNESS), f(LIGHT_CONE_RADIUS), f(LIGHT_CONE_HEIGHT))
         };
-        let f = |b: &[u32], off: usize| f32::from_bits(b[off / 4]);
-        def[DEF_INTENSITY / 4] = 50.0f32.to_bits();
+        assert_eq!(run(b"headlight_l", TYPE_SPOT), (false, 10.0, 50.0, 4.0, 9.0));
+        assert_eq!(run(b"indicator_lf", 1), (false, 10.0, 50.0, 4.0, 9.0));
+        assert_eq!(run(b"siren3", TYPE_SPOT), (true, 30.0, 100.0, 12.0, 27.0));
+        assert_eq!(run(b"siren_glass3", 1), (true, 30.0, 100.0, 4.0, 9.0));
 
-        def[DEF_BONE / 4] = joaat(b"headlight_l");
-        fill(&mut light, TYPE_SPOT);
-        // SAFETY: both are ours and long enough for every field.
-        unsafe { scale(light.as_mut_ptr() as usize, def.as_mut_ptr() as usize) };
-        assert_eq!((f(&light, LIGHT_RANGE), f(&def, DEF_INTENSITY)), (10.0, 50.0));
-
-        def[DEF_BONE / 4] = joaat(b"siren3");
-        for _ in 0..3 {
-            fill(&mut light, TYPE_SPOT);
-            // SAFETY: as above.
-            unsafe { scale(light.as_mut_ptr() as usize, def.as_mut_ptr() as usize) };
-            assert_eq!(f(&light, LIGHT_RANGE), 30.0);
-            assert_eq!((f(&light, LIGHT_CONE_RADIUS), f(&light, LIGHT_CONE_HEIGHT)), (12.0, 27.0));
-            assert_eq!(f(&def, DEF_INTENSITY), 100.0);
+        // The fade, through the real stub: scaled once when it is a light bar's.
+        extern "C" fn fade() -> f32 {
+            0.25
         }
-        // A point light keeps its cone fields; a definition loaded anew is scaled again.
-        def[DEF_INTENSITY / 4] = 40.0f32.to_bits();
-        fill(&mut light, 1);
+        let stub = callhook::after_stub(fade_returned).unwrap() as u64;
+        FADE_AFTER.store(stub as usize, Ordering::Relaxed);
+        // SAFETY: `Regs` is plain data.
+        let mut regs: Regs = unsafe { std::mem::zeroed() };
+        regs.ret = 0x1234;
+        // SAFETY: our own record.
+        unsafe { fade_entered(&mut regs) };
+        assert_eq!(regs.ret, 0x1234, "not a light bar's: left alone");
+        FADE_NEXT.set(true);
         // SAFETY: as above.
-        unsafe { scale(light.as_mut_ptr() as usize, def.as_mut_ptr() as usize) };
-        assert_eq!((f(&light, LIGHT_CONE_RADIUS), f(&def, DEF_INTENSITY)), (4.0, 80.0));
+        unsafe { fade_entered(&mut regs) };
+        assert_eq!((regs.ret, FADE_NEXT.get()), (stub, false));
+        // xmm0 as the stub keeps it, 0x18 below the return slot.
+        let mut stack = [0u64; 4];
+        stack[0] = u64::from(fade().to_bits());
+        // SAFETY: the slot is the fourth word, the value the first.
+        unsafe { fade_returned(0, stack.as_mut_ptr().add(3)) };
+        assert_eq!((f32::from_bits(stack[0] as u32), stack[3], FADE_RET.get()), (0.5, 0x1234, 0));
     }
 }
