@@ -404,7 +404,11 @@ extern "system" fn linear_layout_init(layout: u64, desc: u64) -> u64 {
             desc,
             |a, b| original(a, b),
             &PHOTO_LAYOUTS,
-            buffers::item_pitch_and_rows,
+            |block| {
+                // The reader takes the pixels right after this call.
+                buffers::photo_to_sdr(block);
+                buffers::item_pitch_and_rows(block)
+            },
         )
     }
 }

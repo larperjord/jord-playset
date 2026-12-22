@@ -205,6 +205,8 @@ struct ItemBlock {
     footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
     /// The footprint's rows (of blocks, for a block format).
     rows: u32,
+    /// Whether [`photo_to_sdr`] looked at what the block holds now.
+    photo_seen: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Default)]
@@ -598,7 +600,7 @@ pub fn item_block(resource: usize, level: u32, slice: u32, pitch: u32, size: u32
     add(MADE_BY + Case::Item as usize, 1);
     add(MADE_BYTES_BY + Case::Item as usize, block.size);
     add(ITEMS, 1);
-    kept_mut().items.insert(data, ItemBlock { block, resource, subresource, footprint, rows });
+    kept_mut().items.insert(data, ItemBlock { block, resource, subresource, footprint, rows, photo_seen: Default::default() });
     Ok(data)
 }
 
@@ -607,8 +609,10 @@ pub fn item_block(resource: usize, level: u32, slice: u32, pitch: u32, size: u32
 /// level into the block, recorded there (`crate::list::copy_into_block`).
 /// False if `block` is no block of ours.
 pub fn item_copy(list: usize, block: usize) -> bool {
-    let found =
-        kept().items.get(&block).map(|b| (b.block.buffer.clone(), b.resource, b.subresource, b.footprint, b.rows));
+    let found = kept().items.get(&block).map(|b| {
+        b.photo_seen.store(false, Relaxed);
+        (b.block.buffer.clone(), b.resource, b.subresource, b.footprint, b.rows)
+    });
     let Some((buffer, resource, subresource, footprint, rows)) = found else {
         return false;
     };
@@ -659,6 +663,57 @@ pub fn item_pitch_and_rows(block: usize) -> Option<(u32, u32)> {
         .items
         .get(&block)
         .map(|b| (b.footprint.Footprint.RowPitch, b.rows))
+}
+
+/// `LARP_PHONE_PHOTO_SDR=0` leaves the title's saved pictures as it made them.
+fn photo_sdr_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LARP_PHONE_PHOTO_SDR").ok().as_deref().map(str::trim) != Some("0"))
+}
+
+/// A picture the title is about to save (a phone photo, its thumbnail): with
+/// HDR on its blacks are lifted, a grey veil over the whole picture (one spot
+/// with HDR on and off, 2026-12-22: darkest 28 of 255 and 0). The veil is
+/// taken off in the block, once for each copy into it
+/// ([`crate::capture::photo::unveil`]).
+///
+/// # Safety
+/// `block` is the readback item's of the calling reader, its copy has run,
+/// and nothing else uses its memory during the call.
+pub unsafe fn photo_to_sdr(block: usize) {
+    if !crate::hdr::hdr_active() || !photo_sdr_enabled() {
+        return;
+    }
+    let found = kept().items.get(&block).and_then(|b| {
+        (!b.photo_seen.swap(true, Relaxed)).then(|| (b.block.buffer.clone(), b.block.size, b.footprint.Footprint, b.rows))
+    });
+    let Some((_buffer, size, f, rows)) = found else { return };
+    let (width, pitch) = (f.Width as usize, f.RowPitch as usize);
+    let bytes = pitch * rows as usize;
+    use windows::Win32::Graphics::Dxgi::Common::*;
+    let ten_bit = match f.Format {
+        DXGI_FORMAT_R10G10B10A2_UNORM | DXGI_FORMAT_R10G10B10A2_TYPELESS => Some(true),
+        DXGI_FORMAT_R8G8B8A8_UNORM
+        | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB
+        | DXGI_FORMAT_R8G8B8A8_TYPELESS
+        | DXGI_FORMAT_B8G8R8A8_UNORM
+        | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+        | DXGI_FORMAT_B8G8R8A8_TYPELESS => Some(false),
+        _ => None,
+    };
+    let Some(ten_bit) = ten_bit.filter(|_| bytes as u64 <= size) else {
+        tracing::info!(format = f.Format.0, width, rows, "saved picture: of no kind known here, left as it is (HDR is on)");
+        return;
+    };
+    // SAFETY: the block's mapped memory, `bytes` of it by the check above,
+    // kept by `_buffer`; the caller has it to itself.
+    let pixels = unsafe { std::slice::from_raw_parts_mut(block as *mut u8, bytes) };
+    let started = std::time::Instant::now();
+    let black = crate::capture::photo::unveil(pixels, width, pitch, ten_bit);
+    tracing::info!(
+        width, rows, ten_bit, ?black, ms = started.elapsed().as_millis() as u64,
+        "saved picture: the grey veil of HDR taken off (LARP_PHONE_PHOTO_SDR)"
+    );
 }
 
 // ----- The check (diagnostics) -----
@@ -833,7 +888,7 @@ mod tests {
         let address = block.data;
         let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
         footprint.Footprint.RowPitch = 3584;
-        let item = ItemBlock { block, resource: 0, subresource: 0, footprint, rows: 536 };
+        let item = ItemBlock { block, resource: 0, subresource: 0, footprint, rows: 536, photo_seen: Default::default() };
         assert!(kept_mut().items.insert(address, item).is_none());
         assert_eq!(item_pitch_and_rows(address), Some((3584, 536)));
         assert_eq!(item_pitch_and_rows(address + 1), None);

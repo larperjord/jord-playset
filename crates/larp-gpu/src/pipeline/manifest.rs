@@ -60,6 +60,10 @@ const RECORD: usize = 32;
 /// runtime knobs, logging, UI/presentation toggles, stall and crash
 /// diagnostics, and this switch itself.
 const RUNTIME_ONLY: &[&str] = &[
+    // A test's timed steps (`larp_hle` `settings::menu::slowtest`): no pipeline.
+    "LARP_SLOWDOWN_TEST",
+    // The veil of HDR off saved pictures (`copyback::buffers`): the CPU's pixels.
+    "LARP_PHONE_PHOTO_SDR",
     // Whether streamed geometry is committed whole (`sparse`): buffers' memory, no pipeline.
     "LARP_GEOMETRY_WHOLE",
     // AMD's frame-generation swap chain and the FidelityFX versions it and

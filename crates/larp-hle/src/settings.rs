@@ -882,6 +882,7 @@ pub fn screen_effect_kept(effect: ScreenEffect) -> bool {
 /// The title's settings manager is hooked: its apply always, its update's
 /// condition if `live` (else every change waits for the next start).
 pub fn hooked(manager: &'static SettingsManager, live: bool) {
+    menu::slowtest::start();
     if let Some(s) = state().as_mut() {
         s.manager = Some(manager);
         s.live = live;

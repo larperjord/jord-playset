@@ -8,6 +8,7 @@ mod framegen;
 mod input;
 mod mouse;
 pub(crate) mod pointer;
+pub(super) mod slowtest;
 mod view;
 
 #[cfg(test)]

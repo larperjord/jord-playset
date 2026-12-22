@@ -185,6 +185,75 @@ fn quantize(c: f32) -> u8 {
     (c.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
+/// Of a thousand pixels, how many may be darker than the black point.
+const BELOW_BLACK: usize = 1;
+/// The most light taken for a veil (of 1.0): the darkest photo measured had
+/// 0.20. A picture that is bright all over keeps the rest.
+const MOST_VEIL: f32 = 0.25;
+
+/// Takes the lifted black of a picture off, in place: in each channel the
+/// light of its darkest pixels becomes none and white stays white. Rows of
+/// `width` pixels of four bytes, `pitch` bytes apart, sRGB, 8 bits a channel
+/// or `ten_bit` (R10G10B10A2); alpha and padding are kept. The black points
+/// in linear light; nothing is changed where they are zero.
+pub(crate) fn unveil(bytes: &mut [u8], width: usize, pitch: usize, ten_bit: bool) -> [f32; 3] {
+    let row_bytes = width * 4;
+    if row_bytes == 0 || pitch < row_bytes {
+        return [0.0; 3];
+    }
+    let (bits, most) = if ten_bit { (10, 1023_u32) } else { (8, 255) };
+    let codes = |p: &[u8]| {
+        let word = u32::from_le_bytes([p[0], p[1], p[2], p[3]]);
+        (word, [0, 1, 2].map(|c| (word >> (c * bits)) & most))
+    };
+    let rows = bytes.len().div_ceil(pitch);
+    let mut seen = vec![[0_usize; 3]; most as usize + 1];
+    let mut pixels = 0;
+    for y in 0..rows {
+        let Some(row) = bytes.get(y * pitch..y * pitch + row_bytes) else { break };
+        for p in row.chunks_exact(4) {
+            for (c, code) in codes(p).1.into_iter().enumerate() {
+                seen[code as usize][c] += 1;
+            }
+        }
+        pixels += width;
+    }
+    let linear = |code: u32| {
+        let v = code as f32 / most as f32;
+        if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    let black = [0, 1, 2].map(|c| {
+        let mut under = 0;
+        let code = seen.iter().position(|n| {
+            under += n[c];
+            under * 1000 > pixels * BELOW_BLACK
+        });
+        linear(code.unwrap_or(0) as u32).min(MOST_VEIL)
+    });
+    if black == [0.0; 3] {
+        return black;
+    }
+    let table = black.map(|b| {
+        (0..=most)
+            .map(|code| {
+                let v = ((linear(code) - b) / (1.0 - b)).clamp(0.0, 1.0);
+                let v = if v <= 0.003_130_8 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+                (v * most as f32).round() as u32
+            })
+            .collect::<Vec<_>>()
+    });
+    let colour = (1_u32 << (3 * bits)) - 1;
+    for y in 0..rows {
+        let Some(row) = bytes.get_mut(y * pitch..y * pitch + row_bytes) else { break };
+        for p in row.chunks_exact_mut(4) {
+            let (word, rgb) = codes(p);
+            let new = (0..3).fold(word & !colour, |w, c| w | table[c][rgb[c] as usize] << (c as u32 * bits));
+            p.copy_from_slice(&new.to_le_bytes());
+        }
+    }
+    black
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,5 +440,32 @@ mod tests {
             next.try_recv(),
             Err(mpsc::TryRecvError::Disconnected)
         ));
+    }
+
+    #[test]
+    fn the_veil_goes_and_white_alpha_and_padding_stay() {
+        for (ten_bit, bits, most) in [(false, 8, 255_u32), (true, 10, 1023)] {
+            let pack = |c: u32| (0xFFFF_FFFF_u32 << (3 * bits - 1) << 1 | c << (2 * bits) | c << bits | c).to_le_bytes();
+            // Two rows of two pixels, 12 bytes apart: veiled black, grey, white.
+            let veil = most * 40 / 255;
+            let mut bytes = Vec::new();
+            for row in [[pack(veil), pack(most / 2)], [pack(most), pack(veil)]] {
+                bytes.extend(row.concat());
+                bytes.extend([0xEE; 4]);
+            }
+            let black = unveil(&mut bytes, 2, 12, ten_bit);
+            assert!((black[0] - 0.0212).abs() < 0.001, "{black:?}");
+            let at = |i: usize| u32::from_le_bytes(bytes[i..i + 4].try_into().unwrap());
+            assert_eq!([at(0), at(12), at(16)].map(|w| w & most), [0, most, 0]);
+            let grey = at(4) & most;
+            assert!(grey < most / 2 && grey > most * 2 / 5, "{grey} of {most}");
+            assert!([0, 4, 12, 16].iter().all(|&i| at(i) >> (3 * bits) == u32::MAX >> (3 * bits)));
+            assert_eq!((&bytes[8..12], &bytes[20..24]), (&[0xEE; 4][..], &[0xEE; 4][..]));
+            // A picture with true black is left alone.
+            let mut clean: Vec<u8> = [pack(0), pack(most / 2)].concat();
+            let before = clean.clone();
+            assert_eq!(unveil(&mut clean, 2, 8, ten_bit), [0.0; 3]);
+            assert_eq!(clean, before);
+        }
     }
 }

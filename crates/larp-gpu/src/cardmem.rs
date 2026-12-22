@@ -262,6 +262,71 @@ fn refresh_look(l: &mut Look) {
     }
 }
 
+/// For `LARP_SLOWDOWN_TEST` only: buffers in the card's memory until the
+/// process is `over` bytes past the system's budget, held for `hold`, then
+/// let go. With `first` they are at the highest residency priority, so the
+/// system moves the title's memory off the card and not them. Blocks the
+/// calling thread, a test's own. With `leave` only so much is let go that
+/// this many bytes of the system's budget are free; the rest stays for the run.
+pub fn test_fill(over: u64, hold: std::time::Duration, first: bool, leave: Option<u64>) {
+    use windows::core::Interface as _;
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
+    const PIECE: u64 = 128 << 20;
+    let Some(host) = crate::host::host() else { return };
+    let Some([system, used, ..]) = host.video_memory() else { return };
+    let want = (system + over).saturating_sub(used);
+    let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+    let desc = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+        Width: PIECE,
+        Height: 1,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: DXGI_FORMAT_UNKNOWN,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+        ..Default::default()
+    };
+    let mut held: Vec<ID3D12Resource> = Vec::new();
+    for _ in 0..want.div_ceil(PIECE).min(96) {
+        let mut made = None;
+        // SAFETY: a plain committed buffer; nothing on the card uses it.
+        let r = unsafe {
+            host.device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COMMON, None, &mut made)
+        };
+        match (r, made) {
+            (Ok(()), Some(buffer)) => held.push(buffer),
+            (r, _) => {
+                tracing::warn!(?r, "slowdown test: a buffer was refused");
+                break;
+            }
+        }
+    }
+    if first && let Ok(device) = host.device.cast::<ID3D12Device1>() {
+        let objects: Vec<Option<ID3D12Pageable>> = held.iter().map(|b| b.cast().ok()).collect();
+        let priorities = vec![D3D12_RESIDENCY_PRIORITY_MAXIMUM; objects.len()];
+        // SAFETY: live committed buffers and as many priorities.
+        let set = unsafe { device.SetResidencyPriority(objects.len() as u32, objects.as_ptr(), priorities.as_ptr()) };
+        tracing::info!(?set, "slowdown test: the fill comes before the title's memory");
+    }
+    let now = host.video_memory().map(|m| m.map(|b| b >> 20));
+    tracing::info!(first, system_mb = system >> 20, used_mb = used >> 20, filled_mb = (held.len() as u64 * PIECE) >> 20, ?now, "slowdown test: card memory filled");
+    std::thread::sleep(hold);
+    match leave {
+        Some(free) => {
+            // One at a time: the system may move other memory in as room is made.
+            while let Some([system, used, ..]) = host.video_memory() && system.saturating_sub(used) < free && held.pop().is_some() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            tracing::info!(kept_mb = (held.len() as u64 * PIECE) >> 20, "slowdown test: the rest of the fill stays");
+            std::mem::forget(held);
+        }
+        None => drop(held),
+    }
+    tracing::info!(after = ?host.video_memory().map(|m| m.map(|b| b >> 20)), "slowdown test: let go");
+}
+
 /// A zero budget gives no pressure signal. Keep the raw sample for accounting.
 pub(crate) fn pressure_figures(card: Option<Figures>) -> Option<Figures> {
     card.filter(|f| f.budget != 0)
