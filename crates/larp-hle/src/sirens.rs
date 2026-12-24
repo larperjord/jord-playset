@@ -73,6 +73,9 @@ const MAX_RANGE: f32 = 4.0;
 const RANGE_CAP: f32 = 500.0;
 const BRIGHTNESS_CAP: f32 = 1.0e6;
 const BONES_LOGGED: usize = 96;
+/// Models of cars with a light bar logged, and one light in how many is looked at.
+const MODELS_LOGGED: usize = 16;
+const MODEL_EVERY: u64 = 61;
 const REPORT_EVERY_MS: u64 = 1_000;
 
 static FACTOR: AtomicU32 = AtomicU32::new(0x3f80_0000);
@@ -85,6 +88,9 @@ static FADE_AFTER: AtomicUsize = AtomicUsize::new(0);
 static SIREN_BONES: LazyLock<Vec<u32>> = LazyLock::new(siren_bones);
 static SEEN: [Seen; BONES_LOGGED] = [const { Seen::new() }; BONES_LOGGED];
 static SIREN_CALLS: AtomicU64 = AtomicU64::new(0);
+/// The model hashes seen, 0 for none yet, and how many of them are logged.
+static MODELS: [AtomicU64; MODELS_LOGGED] = [const { AtomicU64::new(0) }; MODELS_LOGGED];
+static MODELS_SAID: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     /// A light bar's light was just made for the third caller: its fade is next.
@@ -236,6 +242,10 @@ unsafe extern "C" fn light_entered(regs: *mut Regs) {
     // SAFETY: the function's own arguments; it and its callers read these
     // same fields of both, and the light is the caller's to fill.
     let siren = unsafe { scale(light, def) };
+    if siren && SIREN_CALLS.load(Ordering::Relaxed) % MODEL_EVERY == 1 {
+        // SAFETY: as above.
+        note_model(model_of(unsafe { (*regs).rcx }));
+    }
     FADE_NEXT.set(siren && ret == BASE.load(Ordering::Relaxed) + FADE_CALLER_RET);
 }
 
@@ -319,6 +329,33 @@ fn note(bone: u32, flags: u32, kind: u32, range: f32, brightness: f32) {
     }
 }
 
+/// The model hash of the vehicle a light component (`rcx`) belongs to, read
+/// the way the hooked function reads the vehicle (`0x4db5e6a`); 0 for none.
+fn model_of(component: u64) -> u64 {
+    let read = |at: u64| {
+        // SAFETY: eight bytes readable just now.
+        (crate::areadiag::readable_len(at, 8) == 8).then(|| unsafe { (at as *const u64).read_unaligned() })
+    };
+    read(component.wrapping_add(8))
+        .and_then(|vehicle| read((vehicle & !0xf).wrapping_add(0x20)))
+        .and_then(|info| read(info.wrapping_add(0x60)))
+        .unwrap_or(0)
+}
+
+/// Keeps a model for the log, each once, in the order seen.
+fn note_model(model: u64) {
+    if model == 0 {
+        return;
+    }
+    for m in &MODELS {
+        match m.compare_exchange(0, model, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return,
+            Err(there) if there == model => return,
+            Err(_) => {}
+        }
+    }
+}
+
 /// A readable name for the common vehicle light bones.
 fn bone_name(bone: u32) -> String {
     const PLAIN: [&str; 22] = [
@@ -346,6 +383,14 @@ pub fn poll() {
         return;
     }
     NEXT_REPORT_MS.store(now + REPORT_EVERY_MS, Ordering::Relaxed);
+    while let Some(m) = MODELS.get(MODELS_SAID.load(Ordering::Relaxed)) {
+        let model = m.load(Ordering::Relaxed);
+        if model == 0 {
+            break;
+        }
+        MODELS_SAID.fetch_add(1, Ordering::Relaxed);
+        tracing::info!(model = format_args!("{model:#018x}"), "siren lights: car with a light bar");
+    }
     for s in &SEEN {
         if s.state.compare_exchange(1, 2, Ordering::Acquire, Ordering::Relaxed).is_err() {
             continue;
@@ -380,6 +425,20 @@ mod tests {
         assert!(bones.binary_search(&joaat(b"headlight_l")).is_err());
         assert_eq!(bone_name(joaat(b"siren7")), "siren7");
         assert_eq!(bone_name(0x1234), "0x00001234");
+    }
+
+    #[test]
+    fn sirens_model_is_read_through_the_vehicle() {
+        #[repr(align(16))]
+        struct Aligned([u64; 16]);
+        let mut info = Aligned([0; 16]);
+        info.0[0x60 / 8] = 0x1234_5678;
+        let mut vehicle = Aligned([0; 16]);
+        vehicle.0[0x20 / 8] = info.0.as_ptr() as u64;
+        // The vehicle's pointer carries flags in its low four bits.
+        let component = [0u64, vehicle.0.as_ptr() as u64 | 5];
+        assert_eq!(model_of(component.as_ptr() as u64), 0x1234_5678);
+        assert_eq!(model_of(0), 0);
     }
 
     #[test]

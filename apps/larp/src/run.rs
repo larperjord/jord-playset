@@ -356,6 +356,7 @@ pub fn run(
     unsafe { larp_hle::minimap::install(&hash, image.base()) };
     larp_hle::native_actions::install_for(&hash, image.base());
     larp_hle::sirens::install_for(&hash, image.base());
+    larp_hle::areadiag::install_for(&hash, image.base());
     larp_hle::clock::install_for(&hash, image.base());
     crate::hooks::render_phases(&hash, image.base());
     crate::hooks::render_phases_create(&hash, image.base());

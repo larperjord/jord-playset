@@ -62,6 +62,7 @@ const RECORD: usize = 32;
 const RUNTIME_ONLY: &[&str] = &[
     // A test's timed steps (`larp_hle` `settings::menu::slowtest`): no pipeline.
     "LARP_SLOWDOWN_TEST",
+    "LARP_AREA_LOG",
     // The veil of HDR off saved pictures (`copyback::buffers`): the CPU's pixels.
     "LARP_PHONE_PHOTO_SDR",
     // Whether streamed geometry is committed whole (`sparse`): buffers' memory, no pipeline.

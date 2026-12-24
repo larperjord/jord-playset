@@ -2420,6 +2420,7 @@ impl Hub {
         }
         stats::polled();
         crate::sirens::poll();
+        crate::areadiag::poll();
         self.deliver(events);
     }
 

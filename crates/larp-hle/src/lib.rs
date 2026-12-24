@@ -29,6 +29,7 @@ pub mod settings;
 pub mod spatial_fallback;
 pub mod vehicle;
 pub mod sirens;
+pub mod areadiag;
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
