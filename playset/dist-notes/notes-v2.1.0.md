@@ -40,7 +40,14 @@ A complete portable folder; you don't need VODKA's own files.
 **Upgrading from 2.0.x:** back up `data\` first. Delete the old `shader-replace\` folder, then extract the zip over your
 install, so its `JordsPlayset` folder lands on yours (`cache\`, `data\`, `user.env` and `bindings.ini` aren't in the
 zip and stay). Your own `settings.ini` is kept, so the new starting settings only apply to new installs. The first
-start updates the shader cache and takes longer than usual.
+start updates the shader cache.
+
+**Let the first start finish.** It prepares about 100,000 shader pipelines behind a progress bar, on an upgrade too. That
+took 3 to 16 minutes in my tests of different versions, and much longer once when the PC was short of memory (VODKA
+then works with two threads only). Close other programs first.
 
 Needs a processor with AVX2 (x86-64-v3), as VODKA's own builds do.
 
+## SHA-256
+    91B0F34CE10BBFFD98500960FF8BBEADA9853776E8EF4ED94F49E3F88B1739DD  jords-playset-v2.1.0-windows-amd.zip
+    A3144C76B949DE6492EBA2529D7EB4DCB4E637993DC69CE5BC6D2BA792A6DCD6  vodka.exe (inside the zip)
