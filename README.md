@@ -1,17 +1,17 @@
 # Jord's Playset
 
-**Version 2: on [VODKA v0.8.1](https://github.com/skuza-oss/vodka/releases/tag/v0.8.1)** (by skuza, tag `v0.8.1`,
-commit `da4549a`). The 1.x line on LarpCity v1.3.1 is kept on the
+**Version 2.1: on VODKA v0.9.2** (by skuza, tag `v0.9.2`, commit `330ec30`), the last version of VODKA: the project
+ended in December 2026 and its GitHub repository is no longer available, so links to `skuza-oss/vodka` on this page may
+not open. VODKA's source and history are in this repository. The 1.x line on LarpCity v1.3.1 is kept on the
 [`larpcity-1.x`](https://github.com/larperjord/jord-playset/tree/larpcity-1.x) branch, and its last release,
 [v1.0.4](https://github.com/larperjord/jord-playset/releases/tag/playset-v1.0.4), stays available.
 
-My personal build of [VODKA](https://github.com/skuza-oss/vodka), a fork of `larp`, the compatibility layer that
-runs an Xbox Series title on Windows from files you supply: VODKA 0.8.1, a few fixes I carry over from my 1.x
+My personal build of VODKA, a fork of `larp`, the compatibility layer that
+runs an Xbox Series title on Windows from files you supply: VODKA 0.9.2, a few fixes I carry over from my 1.x
 builds and from other forks, and the switches and settings I play with.
 
 **This repository contains no game files, code or assets.** You need your own copy of the game. This project is
-not affiliated with or endorsed by the game's developer or publisher, and it's not an official VODKA build. For
-VODKA's own builds, go to [skuza-oss/vodka](https://github.com/skuza-oss/vodka/releases).
+not affiliated with or endorsed by the game's developer or publisher, and it's not an official VODKA build.
 
 ## What this is
 
@@ -28,25 +28,37 @@ screen. Frame generation itself costs some GPU time, so with it off the same sce
 > Made for **AMD Radeon** on Windows and only tested on an RX 9070 XT. VODKA itself calls its Radeon support
 > experimental. It may run on other cards, but the defaults are chosen for AMD.
 
-## What changed from 1.x
+## What 2.1 brings
+
+- **The base moved from VODKA 0.8.1 to 0.9.2.** [VODKA's changelog](CHANGELOG.md) lists everything; the parts that matter
+  most to me are faster texture streaming while driving, fixes for dark tiles in local shadows and for light rings on
+  concrete roads, and DualSense support (adaptive triggers, haptics, light bar, speaker, button remapping).
+- **Faster than my own VODKA 0.9.0 build** (never released) in one benchmark scene, on an RX 9070 XT at native 1440p
+  with 2x frame generation: 43-44 against 38-39 rendered fps standing still, and 45 against 39-40 while turning the
+  camera (two runs each). I haven't measured it against 2.0.2.
+- **Phone photos taken in HDR** should no longer look washed out.
+- Four of my additions are gone because VODKA 0.9.2 has its own: the frame-rate cap, 16x anisotropic filtering, the
+  priority for render targets and the night window flicker fix.
+
+I've benchmarked this version but not played it for hours yet.
+
+## What changed from 1.x to 2.0
 
 - **The base moved from LarpCity v1.3.1 to VODKA 0.8.1.** VODKA already has much of what the 1.x line added by
   hand (its shader optimiser, compute shader replacements and more).
 - **Faster in my test:** on an RX 9070 XT at native 1440p, frame generation off, in one benchmark scene,
-  this build ran at 45.9 fps and the 1.0.4 build at 39.8 fps (one run each, so about 15%).
+  2.0.0 ran at 45.9 fps and the 1.0.4 build at 39.8 fps (one run each, so about 15%).
 - **Glass and window reflections** that are missing in the 1.0.4 build are there.
 - **A different package:** a complete portable folder with `vodka.exe` instead of files laid over a LarpCity
   install. The runtimes come from VODKA's own downloader (see [Install](#install)).
 - Some 1.x switches are gone because VODKA has no such switch (native 16-bit math, wave32 mesh shaders, shared
   reads, Anti-Lag 2 markers, Ray Regeneration, keyboard driving and mouse camera switches).
 
-## What it adds over VODKA 0.8.1
+## What it adds over VODKA 0.9.2
 
 | | What it does | From | Switch |
 |---|---|---|---|
-| Frame-rate cap | A cap set in F10 holds past the title's stale frame interval; 120 and 240 offered. | LarpCity #3563 | F10 |
 | Whole geometry on big cards | Streamed geometry committed whole on 14 GB+ cards. The playset turns it **off** to save video memory. | Vezlin1 (larp #5499) | `LARP_GEOMETRY_WHOLE` (playset: `0`) |
-| Anisotropic filtering floor | Up to 16x filtering on the title's samplers: sharper roads at flat angles. No pipeline is rebuilt. | larp-winner, via SousaTrashBin | `LARP_ANISOTROPY` (playset: `16`) |
 | FSR frame generation on AMD's swap chain | AMD's frame-generation swap chain presents and paces the generated frames; the FSR frame generation version can be pinned. | SousaTrashBin, iceboerg00 | `LARP_FSR_FG_PROXY` (playset: `1`), `LARP_FSR_FG_VERSION` (playset: `4.0.2`) |
 | Overlay | F9 counts the frames AMD's swap chain generates. | SousaTrashBin, LarpCity | always |
 | HUD-less frame generation | Frame generation gets the picture before the HUD is drawn into it, so the HUD isn't smeared into generated frames. | SophieTheDoe, gamingwithhomie, LarpCity; ported by me | `LARP_FG_HUDLESS` (on; `0` off) |
@@ -57,10 +69,9 @@ screen. Frame generation itself costs some GPU time, so with it off the same sce
 | Rain fix on by default | VODKA's own rain fix (missing free-roam rain brought back), switched on in the starting settings. Missions and cutscenes keep their own rain. | kGierek, Enlil, KetcappDev (in VODKA) | F10 (Effects, "Rain fix") |
 | Siren brightness and reach | Two F10 rows (Graphics, Effects) scale how strongly and how far police light bars light their surroundings, 1x to 4x, live. The values reach the game's lights; how much of it you see is not measured yet, and I could hardly tell in play so far. Game build 1.0.2.1 only. The hook point was found through the source comments of [Menyoo DX12](https://github.com/joeplenty/menyoo-dx12) (MIT). | own | F10, `LARP_SIREN_LIGHTS` (playset: `2`), `LARP_SIREN_RANGE` |
 | Time of day | An F10 row (Graphics, Effects) moves the game's clock on to a chosen hour, once, when you change it in play. Saving keeps the new time. Game build 1.0.2.1 only. | own | F10 |
-| First person from a DualSense | The mute button switches first person, as F7 does. The game never uses that button. | own | always |
+| First person from a DualSense | The mute button switches first person, as F7 does. The game never uses that button. VODKA 0.9.2 can also use it to mute the controller's speaker; that is off by default. | own | always |
 | First-person crosshair | A crosshair drawn by the layer in first person: off, while aiming, or always. | own | F10 (Display, Camera) |
-| Render targets kept on the card | The textures the card draws into get a higher residency priority, so that Windows should move streamed textures to the PC's memory first when the card is full. | own | `LARP_RESIDENCY_TARGETS` (on; `0` off) |
-| Night window flicker on AMD | A barrier before the distant window lights' indirect draws, against windows that flash or stick white at night. Checked at night on my RX 9070 XT (2026-12-21): the flicker is gone. | BUZZARDGTA ([VODKA PR #4360](https://github.com/skuza-oss/vodka/pull/4360), open upstream when this was written) | `LARP_WINDOW_FENCE` (on; `0` off) |
+| Phone photos in HDR | Photos taken with the in-game phone lose the grey veil HDR output put on them. | own | `LARP_PHONE_PHOTO_SDR` (on; `0` off) |
 
 ## Requirements
 
@@ -121,7 +132,6 @@ All defaults:
 | `LARP_FSR_FG_PROXY` | `1` | FSR frame generation on AMD's frame-generation swap chain. |
 | `LARP_FSR_FG_VERSION` | `4.0.2` | FSR 4 frame generation (3.1 where 4 is refused). |
 | `LARP_MIP_BIAS` | `auto-soft` | Textures one step sharper while FSR is on (egemego). |
-| `LARP_ANISOTROPY` | `16` | 16x anisotropic filtering floor. |
 | `LARP_KILLS_GO_ON` | `all` | Tree outlines against the sky fixed on AMD (bobjoe400). Part of the shader cache. |
 | `LARP_HDR` | `1` | HDR10 output, SDR when Windows HDR is off. Locks F10's HDR row while set. |
 | `LARP_DS_TOUCHPAD` | `map` | DualSense touchpad pans and zooms the map only. |
@@ -136,7 +146,7 @@ Starting F10 settings (new installs only): native resolution with FSR anti-alias
 240 fps cap, motion blur on, vignette off, HDR peak 500 nits, HDR brightness 55 and black level 55 (set these three
 for your own screen), rain fix on, performance alerts off, siren brightness and reach 4x, first person off (F7 turns it on) with third person in vehicles and a field of view of 94,
 volumetrics ultra, imposters high, distant texture distance 4, texture upgrades a frame 40, texture level bias
--0.5, minimap zoom 2x / 3x expanded.
+-0.5, minimap zoom 1.75x / 2.5x expanded.
 
 Starting bindings (new installs only, `playset\playset-bindings.ini`): VODKA's default keys with the vehicle
 camera's auto-center on `on` (the camera follows the car as on the console) in place of `auto`. F8 cycles it.
@@ -151,8 +161,8 @@ Other keys: F7 (or the DualSense's mute button) first person, F9 overlay, F10 me
   playing, or restart after changing them. F12 doesn't bring the frame rate back in this state.
 - **The same can happen when the card fills up.** On 2026-12-22 the frame rate went from about 40-50 to 22 rendered fps in the
   same second video memory passed the 13400 MB budget, and stayed there after the memory was freed. The cause isn't
-  proven. 2.0.2 lowers the budget to 12800 MB and keeps render targets on the card first; whether that is enough
-  needs more long sessions. A restart clears it.
+  proven. The budget has been 12800 MB since 2.0.2, but it isn't solved: don't count on 2.1 fixing it. A restart
+  clears it.
 - **Video memory build-up:** video memory still climbs over a session (upstream
   [VODKA issue #4053](https://github.com/skuza-oss/vodka/issues/4053)). The card budget and copy slab rows
   above delay it; F12 helped once when the card had just gone past its budget.

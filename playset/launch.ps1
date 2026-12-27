@@ -114,7 +114,7 @@ $args_ += '--'
 if (-not $Intro) { $args_ += '-skipToIIS' }
 
 $buildFile = Join-Path $here 'PLAYSET-BUILD.txt'
-if (Test-Path -LiteralPath $buildFile) { Write-Host ((Get-Content -LiteralPath $buildFile -TotalCount 1) + ' - built on VODKA (github.com/skuza-oss/vodka)') }
+if (Test-Path -LiteralPath $buildFile) { Write-Host ((Get-Content -LiteralPath $buildFile -TotalCount 1) + ' - built on VODKA') }
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "output size: $(if ($env:LARP_RESOLUTION) { $env:LARP_RESOLUTION } else { 'the game''s default (set LARP_RESOLUTION in user.env)' }), card budget: $(if ($budget) { "$budget MB" } else { 'the system''s' })"
 $log = Join-Path $logs 'play.log'
