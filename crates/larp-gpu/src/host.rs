@@ -22415,6 +22415,10 @@ struct Meter {
     /// ([`Meter::intervals_line`]).
     presented: Option<std::time::Instant>,
     intervals: Vec<u32>,
+    /// The same, taken when the present call came back, as 0.9.0 measured
+    /// it: comparable with that version's line.
+    returned: Option<std::time::Instant>,
+    return_intervals: Vec<u32>,
     gate: crate::frame::GateStats,
     adaptive_wait_us: u64,
     prep_copies: HitchCopies,
@@ -22445,6 +22449,8 @@ impl Meter {
             logged: now,
             presented: None,
             intervals: Vec::new(),
+            returned: None,
+            return_intervals: Vec::new(),
             gate: Default::default(),
             adaptive_wait_us: 0,
             prep_copies: HitchCopies::default(),
@@ -22490,10 +22496,31 @@ impl Meter {
         }
         times.clear();
         self.intervals = times;
+        let mut back = std::mem::take(&mut self.return_intervals);
+        if back.len() >= 2 {
+            let mut steps: Vec<u32> = back.windows(2).map(|w| w[0].abs_diff(w[1])).collect();
+            back.sort_unstable();
+            steps.sort_unstable();
+            let at = |sorted: &[u32], share: f64| {
+                f64::from(sorted[((sorted.len() - 1) as f64 * share).round() as usize]) / 1e3
+            };
+            tracing::info!(
+                "present returns over {} frames: median {:.1} ms, 95th {:.1}, 99th {:.1}, longest {:.1}; \
+                 step median {:.1} ms, 95th {:.1}, largest {:.1}",
+                back.len(), at(&back, 0.5), at(&back, 0.95), at(&back, 0.99), at(&back, 1.0),
+                at(&steps, 0.5), at(&steps, 0.95), at(&steps, 1.0),
+            );
+        }
+        back.clear();
+        self.return_intervals = back;
     }
 
     /// Counts a presented frame.
     fn frame(&mut self, hwnd: HWND, now: std::time::Instant) {
+        let returned = std::time::Instant::now();
+        if let Some(before) = self.returned.replace(returned) {
+            self.return_intervals.push((returned - before).as_micros().min(u128::from(u32::MAX)) as u32);
+        }
         let h_us = HITCH_US.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
         let paced_us = crate::frame::take_paced_us(h_us[HITCH_FRAME_WAIT]);
         #[cfg(feature = "diagnostics")]
