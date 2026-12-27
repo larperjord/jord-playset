@@ -11,10 +11,12 @@
 //! Resolution order for every import: an implementation in [`modules`],
 //! then the host if [`HostPolicy`] allows that DLL, then `Missing`.
 
+pub mod beer;
 pub mod clock;
 pub mod crosshair;
 pub mod firstperson;
 mod host;
+pub mod mapmark;
 pub mod modules;
 pub mod minimap;
 pub mod mouselook;
@@ -30,6 +32,10 @@ pub mod spatial_fallback;
 pub mod vehicle;
 pub mod sirens;
 pub mod areadiag;
+
+#[cfg(test)]
+#[path = "../../../scripts/tests/title_image.rs"]
+mod title_image;
 
 pub use host::HostPolicy;
 pub use registry::{HleExport, HleModule, registry};
